@@ -4,7 +4,7 @@
 #
 # Glaze Viewer is an Express server (server/index.js) that serves the built
 # React SPA (dist/) and the /api/* backend, running on Azure App Service
-# (Linux, Node 22). SQLite lives on the persisted /home volume; images + data
+# (Linux, Node 24 LTS). SQLite lives on the persisted /home volume; images + data
 # are served from Azure Blob Storage. It is NOT a static site — deploy the
 # WHOLE app as one zip.
 #
@@ -101,9 +101,15 @@ az_() {
 
 # ── safety net: never leave the app stopped ─────────────────────────────────
 APP_STOPPED=0
+BUILD_PENDING=0
 cleanup() {
   local code=$?
   if [[ $APP_STOPPED -eq 1 && $code -ne 0 ]]; then
+    if [[ $BUILD_PENDING -eq 1 ]]; then
+      warn "Azure may still be building. Not restarting the app, because that can interrupt the build."
+      warn "Check: az webapp log deployment list -g $RESOURCE_GROUP -n $APP_NAME"
+      return
+    fi
     warn "Aborted with the app stopped — trying to start it again so the site isn't left down…"
     az_ webapp start -g "$RESOURCE_GROUP" -n "$APP_NAME" >/dev/null 2>&1 \
       || warn "Could not auto-start. Run: az webapp start -g $RESOURCE_GROUP -n $APP_NAME"
@@ -203,11 +209,34 @@ log "Stopping the app (lets Oryx replace node_modules without file locks)…"
 az_ webapp stop -g "$RESOURCE_GROUP" -n "$APP_NAME"
 APP_STOPPED=1
 
+log "Selecting Node 24 LTS for runtime and native dependency builds…"
+az_ webapp config set -g "$RESOURCE_GROUP" -n "$APP_NAME" \
+  --linux-fx-version "NODE|24-lts" --output none
+
 log "Deploying the zip (Oryx runs npm install + compiles better-sqlite3)…"
-info "A gateway timeout printed here while Azure installs is normal."
-az_ webapp deploy \
+BUILD_PENDING=1
+deployment_id="$(az_ webapp deploy \
   -g "$RESOURCE_GROUP" -n "$APP_NAME" \
-  --src-path "$ZIP" --type zip --track-status false
+  --src-path "$ZIP" --type zip --async true --track-status false --query id -o tsv)"
+[[ -n "$deployment_id" ]] || die "Azure did not return a deployment id."
+info "Deployment: $deployment_id"
+build_status=""
+for ((attempt = 0; attempt < 60; attempt++)); do
+  build_status="$(az_ webapp log deployment list \
+    -g "$RESOURCE_GROUP" -n "$APP_NAME" \
+    --query "[?id=='$deployment_id'] | [0].status" -o tsv --only-show-errors)"
+  if [[ "$build_status" == "4" ]]; then
+    BUILD_PENDING=0
+    break
+  fi
+  if [[ "$build_status" == "3" ]]; then
+    BUILD_PENDING=0
+    die "Azure build failed. Inspect deployment $deployment_id."
+  fi
+  info "Waiting for Azure build (status: ${build_status:-pending})…"
+  sleep 10
+done
+[[ "$build_status" == "4" ]] || die "Azure build did not finish within the monitoring window."
 
 log "Starting the app (its own step — never rely on 'stop && deploy; start')…"
 az_ webapp start -g "$RESOURCE_GROUP" -n "$APP_NAME"
@@ -218,7 +247,7 @@ if command -v curl >/dev/null; then
   log "Verifying ${APP_URL} (Oryx install can take a few minutes)…"
   ok=0
   for i in $(seq 1 24); do
-    code=$(curl -fsS -o /dev/null -w '%{http_code}' "$APP_URL/api/health" 2>/dev/null || true)
+    code=$(curl -fsS --max-time 30 -o /dev/null -w '%{http_code}' "$APP_URL/api/health" 2>/dev/null || true)
     if [[ "$code" == "200" ]]; then ok=1; break; fi
     info "waiting for the app to come up… (attempt ${i}/24, status ${code:-none})"
     sleep 10
@@ -226,8 +255,7 @@ if command -v curl >/dev/null; then
   if [[ $ok -eq 1 ]]; then
     log "${GREEN}Live:${RESET} ${APP_URL}  (/api/health → 200)"
   else
-    warn "No 200 from /api/health yet. Watch logs:"
-    warn "  az webapp log tail -g $RESOURCE_GROUP -n $APP_NAME"
+    die "Deployment finished but health verification failed. Check: az webapp log tail -g $RESOURCE_GROUP -n $APP_NAME"
   fi
 else
   log "${GREEN}Deploy pushed.${RESET} Verify manually: curl -I ${APP_URL}"

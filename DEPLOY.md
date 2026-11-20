@@ -5,7 +5,7 @@
 | Resource | Value |
 |---|---|
 | Resource Group | `glaze-viewer-rg` |
-| App Service | `glaze-viewer` (Linux, Node 22 LTS) |
+| App Service | `glaze-viewer` (Linux, Node 24 LTS) |
 | App URL | https://glaze-viewer-c4e9ahdnhnffajed.canadacentral-01.azurewebsites.net |
 | Kudu URL | https://glaze-viewer-c4e9ahdnhnffajed.scm.canadacentral-01.azurewebsites.net |
 | Storage Account | `glazeviewerstorage` |
@@ -27,6 +27,21 @@ Set these under **Configuration → Application settings** (or via `az webapp co
 | `GLAZE_DB_PATH` | *(optional)* defaults to `/home/data/glaze.db`. `/home` is the only persisted path on App Service Linux — do **not** point it elsewhere. |
 
 ## Startup Command
+
+Both local development and deployment use Node 24 LTS (`.nvmrc` and
+`package.json` engines). With nvm installed, run `nvm install && nvm use`.
+The deployment script selects `NODE|24-lts` while the app is stopped, then
+redeploys source so Oryx rebuilds native dependencies for Node 24.
+Do not switch only the running container's runtime while retaining a SQLite
+binary built for another Node major.
+
+To inspect the configured runtime:
+
+```bash
+az webapp config show -g glaze-viewer-rg -n glaze-viewer \
+  --query linuxFxVersion -o tsv
+# Expected: NODE|24-lts
+```
 
 One-time (already configured on `glaze-viewer`; re-running is idempotent):
 
@@ -55,7 +70,8 @@ the hosts in `ALLOWED_ORIGINS` above.
 
 [`deploy.sh`](./deploy.sh) automates every step below — build, package (no
 `node_modules`, no secrets), strip build scripts, zip, and push via
-stop → deploy → start, then polls `/api/health` until the site is live.
+stop → deploy → wait for build success → start, then polls `/api/health`
+until the site is live.
 
 ```bash
 cd ~/Sites/GlazeLibrary
@@ -127,20 +143,34 @@ fighting file locks held by the running process:
 
 ```bash
 az webapp stop -g glaze-viewer-rg -n glaze-viewer
+az webapp config set -g glaze-viewer-rg -n glaze-viewer \
+  --linux-fx-version "NODE|24-lts" --output none
 
 az webapp deploy \
   -g glaze-viewer-rg \
   -n glaze-viewer \
   --src-path deploy.zip \
   --type zip \
+  --async true \
   --track-status false
+
+# Wait for this deployment's status to become 4 (success) before starting.
+az webapp log deployment list -g glaze-viewer-rg -n glaze-viewer \
+  --query '[0].{id:id,status:status,complete:complete}'
 
 az webapp start -g glaze-viewer-rg -n glaze-viewer
 ```
 
-`--track-status false` avoids a spurious CLI hang on the status-polling step.
-The CLI may still print a gateway timeout while Azure runs `npm install` — this
-is normal. Watch progress with `az webapp log tail`.
+`--async true --track-status false` submits without waiting for runtime startup.
+The deployment script monitors the returned deployment ID until status 4.
+If the CLI reports a gateway timeout, inspect that deployment before retrying:
+the server-side build may still complete successfully. Do not restart while
+the build is pending, because recycling Kudu can interrupt it.
+
+The first Node 24 upgrade can also encounter an old Node 22 Kudu worker while
+Azure refreshes its build container. If an Oryx SDK archive is missing, confirm
+the deployment has failed before retrying after the worker refresh; do not
+change dependency versions to work around that infrastructure error.
 
 **If `az webapp deploy` reports `Status Code: 400 / Deployment Failed`:** the
 top-level Oryx summary lies ("0 issues"). The real error is in the child
