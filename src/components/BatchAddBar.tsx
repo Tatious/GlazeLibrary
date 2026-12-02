@@ -1,6 +1,8 @@
 /**
- * BatchAddBar — sticky bottom bar that appears when the user is in
- * grid-selection mode on a list page (Glazes, Combinations).
+ * BatchAddBar — the design system's sticky action bar (`.ds-sticky-action`)
+ * that appears when the user is in grid-selection mode on a list page
+ * (Glazes, Combinations). It sits in the page flow at the end of the list
+ * and sticks above the phone tab bar, so it reserves its own room.
  *
  * Two visual modes:
  *
@@ -13,7 +15,7 @@
  *   via `?addTo=piece:{id}`. Bar shows the target's name and a single
  *   "Add N to {name}" button — no picker needed.
  *
- * After a successful add: toast for ~1.5s, then clear the selection. If
+ * After a successful add: a DS toast, then clear the selection. If
  * pinned, also navigate back to the detail page.
  */
 
@@ -22,10 +24,21 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { createCollection, getCollections, updateCollection } from "../api/collectionsApi";
 import { createPiece, getPiece, listPieces } from "../api/piecesApi";
-import { PickerRow } from "./PickerRow";
-import { PickerSurface } from "./PickerSurface";
-import { Spinner } from "./Spinner";
-import { STAGE_BADGE_COLORS, STAGE_LABELS } from "../lib/pieceStages";
+import { AddIcon } from "@tatious/icons";
+import {
+  Button,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogSurface,
+  TextField,
+  useToast,
+  Skeleton,
+  useLoadingGate,
+  useSaveState,
+} from "@tatious/ui";
+import { PieceStageStatus } from "./AddToContainerModal";
+import { RowSaveSlot } from "./RowSaveSlot";
 import type {
   Collection,
   CollectionItem,
@@ -33,7 +46,6 @@ import type {
 } from "../types/models";
 import type { PinnedTarget, SelectionStore } from "../hooks/useBatchSelect";
 import { useSelectedItems } from "../hooks/useBatchSelect";
-import { Close, Plus } from "./Icons";
 
 type ItemType = "glaze" | "combination";
 
@@ -75,7 +87,13 @@ export function BatchAddBar({
   const [collections, setCollections] = useState<Collection[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  // The row that was pressed shows "Adding…" in its meta slot (RowSaveSlot,
+  // the one Glaze row treatment); the others ignore presses meanwhile.
+  const [pressedId, setPressedId] = useState<string | null>(null);
+  const rowSave = useSaveState({ retries: [] });
+  // The picker's first load holds a skeleton by the loading rule.
+  const loadGate = useLoadingGate(loading);
+  const toast = useToast();
   // Inline "+ New {kind}" UX: when the user clicks the footer in either
   // picker, we swap that footer for a name input + Create button. State is
   // shared across pickers (only one is ever open) and reset every time the
@@ -119,17 +137,24 @@ export function BatchAddBar({
     })();
   }, [picker, user?.uid, pieces, collections]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(null), 1500);
-  }, []);
+  const showToast = useCallback(
+    (msg: string) => toast({ message: msg, duration: 2500 }),
+    [toast],
+  );
+  // "<Thing> not <done>", with Try again as the one action (x-patterns-01).
+  const itemNoun = itemType === "glaze" ? "Glaze" : "Combination";
+  const showFailure = useCallback(
+    (message: string, retry: () => void) =>
+      toast({ tone: "danger", message, action: { label: "Try again", onAction: retry } }),
+    [toast],
+  );
 
   // Merge `items` into a piece's inspo collection (dedup, preserve order).
   // The piece's `inspoCollectionId` is the source of truth; the piece's
   // `inspoLikes` field is a denormalized read-only mirror, so we refetch
   // after the write to keep callers (and the picker) consistent.
   const addToPiece = useCallback(
-    async (pieceId: string, pieceName: string) => {
+    async (pieceId: string, pieceName: string, fromRow = false) => {
       if (!user || busy || count === 0) return;
       setBusy(true);
       try {
@@ -176,17 +201,19 @@ export function BatchAddBar({
         }
       } catch (err) {
         console.error("Batch add to piece failed:", err);
-        showToast("Failed — try again");
+        // A row says "Not saved" where it was pressed; the pinned button uses a toast.
+        if (fromRow) throw err;
+        showFailure(`${itemNoun}${count === 1 ? "" : "s"} not added`, () => void addToPiece(pieceId, pieceName));
       } finally {
         setBusy(false);
       }
     },
-    [busy, count, items, user, pinned, onAdded, onClearPinned, navigate, showToast],
+    [busy, count, items, user, pinned, onAdded, onClearPinned, navigate, showToast, showFailure, itemNoun],
   );
 
   // Merge `items` into a collection's likes (dedup).
   const addToCollection = useCallback(
-    async (collectionId: string, collectionName: string) => {
+    async (collectionId: string, collectionName: string, fromRow = false) => {
       if (!user || busy || count === 0) return;
       const target = collections?.find((c) => c.id === collectionId);
       if (!target) return;
@@ -231,12 +258,15 @@ export function BatchAddBar({
         }
       } catch (err) {
         console.error("Batch add to collection failed:", err);
-        showToast("Failed — try again");
+        if (fromRow) throw err;
+        showFailure(`${itemNoun}${count === 1 ? "" : "s"} not added`, () => void addToCollection(collectionId, collectionName));
       } finally {
         setBusy(false);
       }
     },
     [
+      showFailure,
+      itemNoun,
       busy,
       count,
       items,
@@ -279,10 +309,10 @@ export function BatchAddBar({
       navigate(`/pieces/${piece.id}`);
     } catch (err) {
       console.error("Create piece + add failed:", err);
-      showToast("Failed — try again");
       setBusy(false);
+      showFailure("Piece not created", () => void createPieceWithItems());
     }
-  }, [user, busy, count, newName, items, onAdded, navigate, showToast]);
+  }, [user, busy, count, newName, items, onAdded, navigate, showFailure]);
 
   // Create a brand-new collection with the selected items already in its
   // `likes`. Single POST (createCollection accepts a `likes` array).
@@ -306,19 +336,41 @@ export function BatchAddBar({
       navigate(`/collections/${created.id}`);
     } catch (err) {
       console.error("Create collection + add failed:", err);
-      showToast("Failed — try again");
       setBusy(false);
+      showFailure("Collection not created", () => void createCollectionWithItems());
     }
-  }, [user, busy, count, newName, items, onAdded, navigate, showToast]);
+  }, [user, busy, count, newName, items, onAdded, navigate, showFailure]);
 
   // Resolve the pinned target's display name once it's been loaded.
   const pinnedName = useMemo(() => {
     if (!pinned) return null;
     if (pinned.kind === "piece") {
-      return pieces?.find((p) => p.id === pinned.id)?.name ?? "piece";
+      return pieces?.find((p) => p.id === pinned.id)?.name ?? null;
     }
-    return collections?.find((c) => c.id === pinned.id)?.name ?? "collection";
+    return collections?.find((c) => c.id === pinned.id)?.name ?? null;
   }, [pinned, pieces, collections]);
+
+  // What's already in the pinned target: those cards read "In <name>" and
+  // can't be picked again, so nothing is added twice.
+  const pinnedKeys = useMemo(() => {
+    if (!pinned) return null;
+    const likes =
+      pinned.kind === "piece"
+        ? pieces?.find((p) => p.id === pinned.id)?.inspoLikes
+        : collections?.find((c) => c.id === pinned.id)?.likes;
+    return likes ? likes.map((like) => `${like.type}:${like.id}`) : null;
+  }, [pinned, pieces, collections]);
+  useEffect(() => {
+    if (pinnedKeys && pinnedName) store.setLocked(pinnedKeys, pinnedName);
+  }, [store, pinnedKeys, pinnedName]);
+  useEffect(() => () => store.setLocked([], ""), [store]);
+
+  // Picking for a piece or collection is a round trip: Cancel (or Done,
+  // before anything is picked) goes back to it.
+  const pinnedHref = pinned ? `/${pinned.kind === "piece" ? "pieces" : "collections"}/${pinned.id}` : null;
+  const leave = pinnedHref ? () => navigate(pinnedHref) : onCancel;
+  const leaveLabel = pinned && count === 0 ? "Done" : "Cancel";
+  const pickNoun = itemType === "glaze" ? "glazes" : "combos";
 
   // Auto-load the pinned target's name on mount (so the button label reads
   // correctly before the user interacts with anything).
@@ -344,278 +396,235 @@ export function BatchAddBar({
     }
   };
 
+  const pickerTitleId = "batch-add-picker-title";
+  const pickerLabel = picker === "piece" ? "piece" : "collection";
+  const submitCreate = () => {
+    if (picker === "piece") createPieceWithItems();
+    else createCollectionWithItems();
+  };
+  const cancelCreate = () => {
+    if (busy) return;
+    setCreating(false);
+    setNewName("");
+  };
+
   return (
     <>
-      {/* Toast */}
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-lg bg-clay-900 text-white text-sm shadow-lg"
-        >
-          {toast}
-        </div>
-      )}
-
       <div
-        className="fixed bottom-0 inset-x-0 z-50 bg-white/95 dark:bg-earth-800/95 backdrop-blur-sm border-t border-clay-200 dark:border-earth-600 shadow-lg"
-        style={{ paddingBottom: "env(safe-area-inset-bottom, 0)" }}
+        className="ds-sticky-action gl-batchbar"
+        role="region"
+        aria-label="Selection"
       >
-        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+        <div className="gl-batchbar__inner">
           {/* Status row — count + cancel. Always visible so the user always
               knows they're in select mode and can leave it. */}
-          <div className="flex items-center justify-between gap-3 sm:flex-1">
-            <span className="text-sm font-medium text-clay-700 dark:text-clay-200">
-              {count === 0
-                ? "Tap items to select"
-                : `${count} selected`}
+          <div className="gl-batchbar__status">
+            <span aria-live="polite">
+              {pinned ? (
+                count === 0 ? (
+                  <>Pick {pickNoun} for <strong>{pinnedName ?? `this ${pinned.kind}`}</strong></>
+                ) : (
+                  <>{count} selected for <strong>{pinnedName ?? `this ${pinned.kind}`}</strong></>
+                )
+              ) : count === 0 ? (
+                "Select items"
+              ) : (
+                `${count} selected`
+              )}
             </span>
-            <button
-              type="button"
-              onClick={onCancel}
-              className="sm:hidden px-3 py-1.5 rounded-lg text-sm font-medium text-clay-600 dark:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-700 transition-colors"
-            >
-              Cancel
-            </button>
+            <Button variant="dismiss" size="sm" onClick={leave}>
+              {leaveLabel}
+            </Button>
           </div>
 
           {/* Action row. Hidden when nothing is selected so the user isn't
-              staring at greyed-out buttons the moment they enter select mode.
-              Filled (not outlined) so the affordance reads as primary action,
-              not as "disabled-ish". */}
-          {count > 0 && (
-            pinned ? (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handlePinnedAdd}
-                  disabled={busy}
-                  className="flex-1 sm:flex-none px-4 py-2.5 sm:py-2 rounded-lg bg-terracotta-500 text-white text-sm font-semibold hover:bg-terracotta-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                >
-                  {busy
-                    ? "Adding…"
-                    : `Add ${count} to ${pinnedName ?? pinned.kind}`}
-                </button>
-                <button
-                  type="button"
-                  onClick={onCancel}
-                  className="hidden sm:inline-flex px-3 py-2 rounded-lg text-sm text-clay-600 dark:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-700 transition-colors"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-                <button
-                  ref={pieceTriggerRef}
-                  type="button"
-                  onClick={() =>
-                    setPicker((p) => (p === "piece" ? null : "piece"))
-                  }
-                  disabled={busy}
-                  className="px-3 py-2.5 sm:py-2 rounded-lg bg-terracotta-500 text-white text-sm font-semibold hover:bg-terracotta-600 active:bg-terracotta-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                >
-                  Add to piece
-                </button>
-                <button
-                  ref={collectionTriggerRef}
-                  type="button"
-                  onClick={() =>
-                    setPicker((p) =>
-                      p === "collection" ? null : "collection",
-                    )
-                  }
-                  disabled={busy}
-                  className="px-3 py-2.5 sm:py-2 rounded-lg bg-sage-600 text-white text-sm font-semibold hover:bg-sage-700 active:bg-sage-800 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
-                >
-                  Add to collection
-                </button>
-                <button
-                  type="button"
-                  onClick={onCancel}
-                  className="hidden sm:inline-flex px-3 py-2 rounded-lg text-sm text-clay-600 dark:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-700 transition-colors"
-                >
-                  Cancel
-                </button>
-              </div>
-            )
-          )}
+              staring at disabled buttons the moment they enter select mode. */}
+          <div className="gl-batchbar__actions">
+            <Button
+              variant="dismiss"
+              className="gl-batchbar__cancel"
+              onClick={leave}
+            >
+              {leaveLabel}
+            </Button>
+            {count > 0 &&
+              (pinned ? (
+                <Button onClick={handlePinnedAdd} loading={busy} loadingLabel="Adding…">
+                  {`Add ${count} to ${pinnedName ?? pinned.kind}`}
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    ref={collectionTriggerRef}
+                    variant="secondary"
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      if (!busy) setPicker((p) => (p === "collection" ? null : "collection"));
+                    }}
+                  >
+                    Add to collection
+                  </Button>
+                  <Button
+                    ref={pieceTriggerRef}
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      if (!busy) setPicker((p) => (p === "piece" ? null : "piece"));
+                    }}
+                  >
+                    Add to piece
+                  </Button>
+                </>
+              ))}
+          </div>
         </div>
       </div>
 
-      {/* Picker — bottom sheet on mobile, anchored popover on desktop. Both
-          modes are owned by PickerSurface so we get scrim, drag handle, body
-          scroll lock, Esc-to-close, focus restoration, and reduced-motion
-          fallbacks for free. */}
+      {/* Target picker — a form dialog (bottom sheet on phones) with scrim,
+          Esc-to-close, focus trap and focus return to its trigger. */}
       {!pinned && (
-        <PickerSurface
-          isOpen={picker !== null}
+        <DialogSurface
+          open={picker !== null}
           onClose={() => setPicker(null)}
-          mode="anchored"
-          triggerRef={
+          tier="form"
+          ariaLabelledBy={pickerTitleId}
+          returnFocusRef={
             picker === "piece" ? pieceTriggerRef : collectionTriggerRef
           }
-          ariaLabel={
-            picker === "piece"
-              ? "Pick a piece to add to"
-              : "Pick a collection to add to"
-          }
+          busy={busy && creating}
         >
-          {/* Header — same shape as AddToContainerModal so the two pickers
-              feel like the same surface from either entry point. */}
-          <div className="px-5 py-4 border-b border-clay-200 dark:border-earth-600 flex items-start justify-between gap-3 flex-shrink-0">
-            <h2 className="text-base font-semibold text-clay-800 dark:text-clay-200">
-              Add {count} {count === 1 ? "item" : "items"} to{" "}
-              {picker === "piece" ? "a piece" : "a collection"}
-            </h2>
-            <button
-              type="button"
-              onClick={() => setPicker(null)}
-              aria-label="Close"
-              className="shrink-0 p-1.5 rounded-lg hover:bg-clay-100 dark:hover:bg-earth-700 text-clay-500 dark:text-clay-400 transition-colors focus-ring"
-            >
-              <Close size="lg" />
-            </button>
-          </div>
+          <DialogHeader
+            title={
+              creating
+                ? `New ${pickerLabel}`
+                : `Add ${count} ${count === 1 ? "item" : "items"} to ${
+                    picker === "piece" ? "a piece" : "a collection"
+                  }`
+            }
+            titleId={pickerTitleId}
+            description={
+              creating
+                ? `The ${count === 1 ? "selected item is" : `${count} selected items are`} added to it.`
+                : undefined
+            }
+            onClose={() => setPicker(null)}
+          />
 
-          {/* Body */}
-          <div className="flex-1 overflow-y-auto py-1">
-            {loading ? (
-              <div className="flex justify-center py-8">
-                <Spinner size="sm" layout="inline" />
-              </div>
+          <DialogBody>
+            {loadGate.holding ? (
+              <Skeleton variant="rows" count={3} label={`Loading ${pickerLabel}s`} />
             ) : creating ? (
-              /* Inline create form — takes over the body like
-                 AddToContainerModal does, so the picker has one consistent
-                 "flip to a form" pattern instead of an inline footer here
-                 and a body flip there. */
-              <div className="p-5 space-y-3">
-                <input
-                  type="text"
-                  autoFocus
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      if (picker === "piece") createPieceWithItems();
-                      else createCollectionWithItems();
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      setCreating(false);
-                      setNewName("");
-                    }
-                  }}
-                  placeholder={
-                    picker === "piece" ? "Piece name" : "Collection name"
+              <TextField
+                label={picker === "piece" ? "Piece name" : "Collection name"}
+                autoFocus
+                autoComplete="off"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    submitCreate();
+                  } else if (e.key === "Escape") {
+                    // Escape leaves the form, not the whole picker.
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelCreate();
                   }
-                  className="w-full px-4 py-2 rounded-lg border-2 border-clay-300 dark:border-earth-600 bg-white dark:bg-earth-700 text-clay-800 dark:text-clay-200 focus:outline-none focus:ring-2 focus:ring-terracotta-500/50 focus:border-terracotta-400"
-                />
-                <div className="flex gap-2 justify-end">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreating(false);
-                      setNewName("");
-                    }}
-                    className="px-4 py-2 text-sm text-clay-600 dark:text-clay-400 hover:text-clay-800 dark:hover:text-clay-200 focus-ring rounded"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (picker === "piece") createPieceWithItems();
-                      else createCollectionWithItems();
-                    }}
-                    disabled={!newName.trim() || busy}
-                    className="px-4 py-2 text-sm rounded-lg bg-terracotta-500 text-white hover:bg-terracotta-600 disabled:opacity-50 disabled:cursor-not-allowed focus-ring"
-                  >
-                    {busy ? "…" : "Create & Add"}
-                  </button>
-                </div>
-              </div>
-            ) : picker === "piece" ? (
-              <>
-                <PickerRow
-                  role="button"
-                  onClick={() => setCreating(true)}
-                  className="text-terracotta-600 dark:text-terracotta-400"
-                >
-                  <Plus size="lg" />
-                  <span className="flex-1 text-sm font-medium">
-                    Create new piece
-                  </span>
-                </PickerRow>
-                {(pieces?.length ?? 0) === 0 ? (
-                  <p className="px-5 py-8 text-sm text-clay-500 dark:text-clay-400 text-center">
-                    No active pieces yet.
-                  </p>
-                ) : (
-                  pieces!.map((p) => (
-                    <PickerRow
-                      key={p.id}
-                      role="button"
-                      onClick={() => addToPiece(p.id, p.name)}
-                      isDisabled={busy}
-                    >
-                      <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-medium shrink-0 ${STAGE_BADGE_COLORS[p.currentStage]}`}
-                      >
-                        {STAGE_LABELS[p.currentStage]}
-                      </span>
-                      <span className="flex-1 text-sm font-medium text-clay-800 dark:text-clay-200 truncate">
-                        {p.name}
-                      </span>
-                    </PickerRow>
-                  ))
-                )}
-              </>
+                }}
+              />
             ) : (
-              <>
-                <PickerRow
-                  role="button"
+              <div className="ds-option-list">
+                <button
+                  type="button"
+                  className="ds-option-row gl-option-action"
                   onClick={() => setCreating(true)}
-                  className="text-terracotta-600 dark:text-terracotta-400"
                 >
-                  <Plus size="lg" />
-                  <span className="flex-1 text-sm font-medium">
-                    Create new collection
+                  <span className="ds-option-row__leading" aria-hidden="true">
+                    <AddIcon />
                   </span>
-                </PickerRow>
-                {(collections?.length ?? 0) === 0 ? (
-                  <p className="px-5 py-8 text-sm text-clay-500 dark:text-clay-400 text-center">
-                    No collections yet.
-                  </p>
+                  <span className="ds-option-row__text">
+                    <span className="ds-option-row__label">
+                      Create new {pickerLabel}
+                    </span>
+                  </span>
+                </button>
+                {picker === "piece" ? (
+                  (pieces?.length ?? 0) === 0 ? (
+                    <p className="gl-dialog-message">No active pieces yet.</p>
+                  ) : (
+                    pieces!.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="ds-option-row gl-option-action"
+                        onClick={() => {
+                          if (busy || rowSave.pending) return;
+                          setPressedId(p.id);
+                          void rowSave.run(() => addToPiece(p.id, p.name, true));
+                        }}
+                      >
+                        <span className="ds-option-row__text">
+                          <span className="ds-option-row__label">{p.name}</span>
+                        </span>
+                        <span className="ds-option-row__meta">
+                          <RowSaveSlot
+                            meta={<PieceStageStatus stage={p.currentStage} />}
+                            savedLabel="Added"
+                            savingLabel="Adding…"
+                            state={pressedId === p.id ? rowSave.state : "idle"}
+                          />
+                        </span>
+                      </button>
+                    ))
+                  )
+                ) : (collections?.length ?? 0) === 0 ? (
+                  <p className="gl-dialog-message">No collections yet.</p>
                 ) : (
                   collections!.map((c) => (
-                    <PickerRow
+                    <button
                       key={c.id}
-                      role="button"
-                      onClick={() => addToCollection(c.id, c.name)}
-                      isDisabled={busy}
+                      type="button"
+                      className="ds-option-row gl-option-action"
+                      onClick={() => {
+                        if (busy || rowSave.pending) return;
+                        setPressedId(c.id);
+                        void rowSave.run(() => addToCollection(c.id, c.name, true));
+                      }}
                     >
-                      {/* Same pill as AddToContainerModal so the leading
-                          meta column reads as a consistent visual column. */}
-                      <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-300 shrink-0">
-                        {c.likes.length} item{c.likes.length === 1 ? "" : "s"}
+                      <span className="ds-option-row__text">
+                        <span className="ds-option-row__label">{c.name}</span>
                       </span>
-                      <span className="flex-1 text-sm font-medium text-clay-800 dark:text-clay-200 truncate">
-                        {c.name}
+                      <span className="ds-option-row__meta">
+                        <RowSaveSlot
+                          meta={<>{c.likes.length} item{c.likes.length === 1 ? "" : "s"}</>}
+                          savedLabel="Added"
+                          savingLabel="Adding…"
+                          state={pressedId === c.id ? rowSave.state : "idle"}
+                        />
                       </span>
-                    </PickerRow>
+                    </button>
                   ))
                 )}
-              </>
+              </div>
             )}
-          </div>
-        </PickerSurface>
-      )}
+          </DialogBody>
 
-      {/* Spacer so the sticky bar doesn't cover the last row of the grid.
-          When nothing is selected the bar collapses to one row (~52px); when
-          something is selected it grows to two rows (~104px). Reserve the
-          taller height so the grid doesn't shift between the two states. */}
-      <div aria-hidden="true" style={{ height: "7rem" }} />
+          {creating && (
+            <DialogFooter>
+              <Button variant="dismiss" disabled={busy} onClick={cancelCreate}>
+                Back
+              </Button>
+              <Button
+                onClick={submitCreate}
+                disabled={!newName.trim()}
+                loading={busy}
+                loadingLabel="Creating…"
+              >
+                Create &amp; add
+              </Button>
+            </DialogFooter>
+          )}
+        </DialogSurface>
+      )}
     </>
   );
 }

@@ -12,7 +12,8 @@
 #   1. Build the SPA locally:  NODE_ENV=production npm run build  (NODE_ENV is
 #      required — vite.config.ts only sets publicDir:false in production, which
 #      keeps the multi-MB public/images tree out of dist/).
-#   2. Assemble deploy_pkg/ = dist + server + package.json + package-lock.json,
+#   2. Assemble deploy_pkg/ = dist (+ dist-classic, the classic design, when
+#      built with `npm run build:classic`) + server + package.json + package-lock.json,
 #      WITHOUT node_modules (Azure/Oryx installs deps itself and compiles the
 #      native better-sqlite3 for Linux) and WITHOUT any secrets / local DB.
 #   3. Strip build scripts and the frontend-only shared UI dependency from the
@@ -55,7 +56,7 @@ warn() { printf '%s\n' "${YELLOW}warning:${RESET} $*" >&2; }
 die()  { printf '%s\n' "${RED}error:${RESET} $*" >&2; exit 1; }
 
 usage() {
-  sed -n '3,40p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,41p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 }
 
@@ -153,6 +154,14 @@ log "Assembling ${PKG_DIR}/ (no node_modules, no secrets)…"
 rm -rf "$PKG_DIR" "$ZIP"
 mkdir "$PKG_DIR"
 cp -R dist "$PKG_DIR"/
+# The classic design (npm run build:classic), served to people who choose it
+# in Settings (gl-design cookie). Optional: without it the switch says so.
+if [[ -f dist-classic/index.html ]]; then
+  cp -R dist-classic "$PKG_DIR"/
+  info "Including dist-classic/ (classic design, $(sed -n 's/.*"glaze": "\([0-9a-f]\{7\}\).*/\1/p' dist-classic/classic-build.json 2>/dev/null || echo unknown))."
+else
+  warn "dist-classic/ is missing: the classic design won't be available. Run: npm run build:classic"
+fi
 cp -R server "$PKG_DIR"/
 cp package.json "$PKG_DIR"/
 cp package-lock.json "$PKG_DIR"/
@@ -168,8 +177,8 @@ rm -rf "$PKG_DIR/server/data"
 # tsc/vite are devDependencies that NODE_ENV=production skips → "tsc: not
 # found". dist/ is already built locally, so remove the frontend build scripts.
 log "Stripping build scripts from the package's package.json…"
-node -e 'const fs=require("fs"),f=process.argv[1],p=JSON.parse(fs.readFileSync(f));for(const k of ["build","build:prod","copy-static"])delete (p.scripts||{})[k];delete p.dependencies["@tatious/ui"];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$PKG_DIR/package.json"
-node -e 'const fs=require("fs"),f=process.argv[1],p=JSON.parse(fs.readFileSync(f));delete p.packages?.["../common/TatiousUI"];delete p.packages?.["node_modules/@tatious/ui"];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$PKG_DIR/package-lock.json"
+node -e 'const fs=require("fs"),f=process.argv[1],p=JSON.parse(fs.readFileSync(f));for(const k of ["build","build:prod","copy-static"])delete (p.scripts||{})[k];delete p.dependencies["@tatious/ui"];delete p.dependencies["@tatious/icons"];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$PKG_DIR/package.json"
+node -e 'const fs=require("fs"),f=process.argv[1],p=JSON.parse(fs.readFileSync(f));delete p.packages?.["../common/TatiousUI"];delete p.packages?.["node_modules/@tatious/ui"];delete p.packages?.["../common/TatiousIcons"];delete p.packages?.["node_modules/@tatious/icons"];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$PKG_DIR/package-lock.json"
 ( cd "$PKG_DIR" && npm install --package-lock-only --omit=dev --ignore-scripts )
 
 # ── guards: no node_modules, no secrets ─────────────────────────────────────

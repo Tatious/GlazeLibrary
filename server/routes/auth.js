@@ -8,11 +8,34 @@
 import { Router } from "express";
 import { adminAuth, adminDb } from "../lib/firebase-admin.js";
 import { verifyUser } from "../middleware/auth.js";
-import { authLimiter } from "../middleware/rate-limit.js";
+import { authLimiter, inviteLookupLimiter } from "../middleware/rate-limit.js";
 import { UserData } from "../lib/repositories.js";
 import { deleteImage, getPhotoOwner } from "../storage.js";
+import { inviteCodeError, signupAuthError } from "../lib/signup-errors.js";
+import { invitePreview } from "../lib/invite-codes.js";
 
 const router = Router();
+
+// GET /api/auth/invite/:code — what an invite link can show before sign-up:
+// whether the code is usable and who sent it. Read-only and rate-limited.
+router.get("/invite/:code", inviteLookupLimiter, async (req, res) => {
+  try {
+    const code = String(req.params.code ?? "").trim();
+    if (!code || code.length > 64) return res.json(invitePreview(null));
+    if (!adminDb) return res.status(503).json({ error: "Invite check unavailable" });
+    const snap = await adminDb.collection("invite_codes").where("code", "==", code).limit(1).get();
+    const found = snap.empty ? null : snap.docs[0].data();
+    let inviter = null;
+    if (found && !found.used_by && found.created_by) {
+      const doc = await adminDb.collection("profiles").doc(found.created_by).get();
+      inviter = doc.exists ? doc.data() : null;
+    }
+    res.json(invitePreview(found, inviter));
+  } catch (error) {
+    console.error("Invite preview error:", error);
+    res.status(500).json({ error: "Invite not checked" });
+  }
+});
 
 // POST /api/auth/signup — create new user with invite-code validation
 router.post("/signup", authLimiter, async (req, res) => {
@@ -32,41 +55,51 @@ router.post("/signup", authLimiter, async (req, res) => {
       .limit(1)
       .get();
     if (codesSnap.empty) {
-      return res
-        .status(400)
-        .json({ error: "Invalid or already used invite code" });
+      return res.status(400).json(inviteCodeError());
     }
-    const codeDoc = codesSnap.docs[0];
+    const codeRef = codesSnap.docs[0].ref;
 
     let userRecord;
     try {
       userRecord = await adminAuth.createUser({ email, password, displayName });
     } catch (authErr) {
-      return res.status(400).json({ error: authErr.message });
+      return res.status(400).json(signupAuthError(authErr));
     }
 
+    // Claim the code atomically: two sign-ups racing for one code can't both
+    // win. The redeemer's name and email are kept on the code so the admin
+    // list can show who used it even after that account is deleted.
     const now = new Date().toISOString();
-    const batch = adminDb.batch();
-    batch.set(adminDb.collection("profiles").doc(userRecord.uid), {
-      id: userRecord.uid,
-      display_name: displayName,
-      role: "user",
-      created_at: now,
-      updated_at: now,
-    });
-    batch.update(codeDoc.ref, { used_by: userRecord.uid, used_at: now });
-
     try {
-      await batch.commit();
-    } catch (batchErr) {
+      await adminDb.runTransaction(async (transaction) => {
+        const code = await transaction.get(codeRef);
+        if (!code.exists || code.data().used_by) {
+          throw Object.assign(new Error("Invite code already used"), { status: 400 });
+        }
+        transaction.set(adminDb.collection("profiles").doc(userRecord.uid), {
+          id: userRecord.uid,
+          display_name: displayName,
+          role: "user",
+          created_at: now,
+          updated_at: now,
+        });
+        transaction.update(codeRef, {
+          used_by: userRecord.uid,
+          used_at: now,
+          used_by_name: displayName,
+          used_by_email: userRecord.email ?? email,
+        });
+      });
+    } catch (claimErr) {
       await adminAuth.deleteUser(userRecord.uid).catch(() => {});
-      throw batchErr;
+      if (claimErr.status === 400) return res.status(400).json(inviteCodeError());
+      throw claimErr;
     }
 
     res.json({ success: true });
   } catch (error) {
     console.error("Signup error:", error);
-    res.status(500).json({ error: error.message || "Signup failed" });
+    res.status(500).json({ error: "Account not created. Try again in a moment." });
   }
 });
 
@@ -96,7 +129,7 @@ router.delete("/account", authLimiter, verifyUser, async (req, res) => {
     res.json({ success: true });
   } catch (error) {
     console.error("Delete account error:", error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ error: "Account not deleted. Try again in a moment." });
   }
 });
 

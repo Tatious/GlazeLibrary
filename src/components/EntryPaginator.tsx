@@ -7,7 +7,8 @@
  * unconditionally.
  */
 
-import { ChevronLeft, ChevronRight } from "./Icons";
+import { IconButton } from "@tatious/ui";
+import { ChevronLeftIcon, ChevronRightIcon } from "@tatious/icons";
 
 interface EntryPaginatorProps {
   currentIndex: number;
@@ -27,26 +28,26 @@ export function EntryPaginator({
 }: EntryPaginatorProps) {
   if (total <= 1) return null;
   return (
-    <div className="flex items-center justify-center gap-2 mb-3 py-2 px-3 bg-clay-50 dark:bg-earth-700/50 rounded-lg">
-      <button
+    <div className="gl-paginator" role="group" aria-label={`${label} navigation`}>
+      <IconButton
         type="button"
+        size="sm"
         onClick={onPrev}
-        className="p-1.5 rounded-full bg-white dark:bg-earth-600 text-clay-600 dark:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-500 transition-colors shadow-sm"
-        aria-label={`Previous ${label.toLowerCase()}`}
+        label={`Previous ${label.toLowerCase()}`}
       >
-        <ChevronLeft />
-      </button>
-      <span className="text-sm font-medium text-clay-700 dark:text-clay-300">
+        <ChevronLeftIcon />
+      </IconButton>
+      <span className="gl-paginator__label" aria-live="polite">
         {label} {currentIndex + 1} of {total}
       </span>
-      <button
+      <IconButton
         type="button"
+        size="sm"
         onClick={onNext}
-        className="p-1.5 rounded-full bg-white dark:bg-earth-600 text-clay-600 dark:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-500 transition-colors shadow-sm"
-        aria-label={`Next ${label.toLowerCase()}`}
+        label={`Next ${label.toLowerCase()}`}
       >
-        <ChevronRight />
-      </button>
+        <ChevronRightIcon />
+      </IconButton>
     </div>
   );
 }

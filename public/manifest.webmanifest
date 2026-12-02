@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#fefdfb",
-  "theme_color": "#fefdfb",
+  "background_color": "#fbf6ee",
+  "theme_color": "#fbf6ee",
   "categories": ["lifestyle", "education"],
   "icons": [
     {

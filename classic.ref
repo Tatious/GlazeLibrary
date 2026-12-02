@@ -1,0 +1,8 @@
+# Pins for the classic design build (npm run build:classic, see README).
+# glaze: the Glaze Library commit the classic design is built from (production
+#        ran this before the @tatious/ui migration).
+# ui:    the shared @tatious/ui commit (repo behind ../common/TatiousUI) that
+#        commit was built against, so the classic stylesheet is not restyled by
+#        later shared-UI changes. Remove the line to link the current package.
+glaze=8c524a3d7aabf890f4ec0621cdf915f963ae4992
+ui=24329e8f81cafb7f36fc0e89948c0eaf9d84bc4d

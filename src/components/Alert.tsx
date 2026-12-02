@@ -1,15 +1,12 @@
 /**
- * Standardized inline alert / banner.
+ * Standardized inline alert, on the design system's `Notice`.
  *
- * Replaces the half-dozen copies of
- *   <div className="mb-4 p-3 rounded-lg bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-sm">
- *     {error}
- *   </div>
- * scattered across signup / login / settings / piece-create / upload / admin
- * pages. Pick a `variant` for tone; the markup is identical otherwise.
+ * Pick a `variant` for tone: `error` (danger, announced as an alert),
+ * `success`, or `info` (both announced politely as a status).
  */
 
 import { type ReactNode } from "react";
+import { Notice, type NoticeTone } from "@tatious/ui";
 
 type AlertVariant = "error" | "success" | "info";
 
@@ -17,28 +14,28 @@ interface AlertProps {
   variant?: AlertVariant;
   children: ReactNode;
   className?: string;
+  /** Optional bold first line. */
+  title?: ReactNode;
+  /** One optional action (e.g. a Retry button). */
+  action?: ReactNode;
 }
 
-const VARIANT_CLASSES: Record<AlertVariant, string> = {
-  error:
-    "bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300",
-  success:
-    "bg-moss-100 dark:bg-moss-900/30 text-moss-700 dark:text-moss-300",
-  info:
-    "bg-sage-100 dark:bg-sage-900/30 text-sage-700 dark:text-sage-300",
+const TONE: Record<AlertVariant, NoticeTone> = {
+  error: "danger",
+  success: "success",
+  info: "info",
 };
 
 export function Alert({
   variant = "error",
   children,
-  className = "",
+  className,
+  title,
+  action,
 }: AlertProps) {
   return (
-    <div
-      role={variant === "error" ? "alert" : "status"}
-      className={`p-3 rounded-lg text-sm ${VARIANT_CLASSES[variant]} ${className}`.trim()}
-    >
+    <Notice tone={TONE[variant]} title={title} action={action} className={className}>
       {children}
-    </div>
+    </Notice>
   );
 }

@@ -1,70 +1,75 @@
 /**
- * `useGridColumns` — column-count hook for virtualized card grids.
+ * `useGridColumns`: column count for virtualized card grids.
  *
- * Mirrors the Tailwind breakpoint tiers defined in `tailwind.config.js`
- * (xsl / xs / sm / md / lg / xl / 2xl). Keeps virtualized grids visually
- * in lockstep with non-virtualized Tailwind grids that use the same
- * `cols` map.
+ * Tiers are em media queries, like the design system's breakpoints, so a
+ * larger default text size switches columns at the same text-to-space ratio
+ * as the shell does (200 % text at 1280 px is a phone layout, not 5 columns).
+ * `compact` < 45em (the system's 720 px) and `wide` ≥ 68.75em (1100 px) are
+ * the shell's own steps; `xs` 30em, `xl` 80em and `2xl` 96em add density on
+ * either side.
  *
- * The `cols` map is keyed by tier; only the tiers the caller cares about
- * need to be set. Missing tiers fall back to the next-smaller defined
- * tier (matching how mobile-first Tailwind responsive classes resolve).
- *
- * `xsl` (max-height: 480px) is checked first so a phone in landscape
- * (e.g. iPhone Pro Max 932×430) gets its dedicated column count rather
- * than falling through to the width-based tiers.
+ * The `cols` map is keyed by tier; missing width tiers fall back to the
+ * next-smaller defined width tier, then `base`. `xsl` (a short, landscape
+ * phone: max-height 30em) is its own bucket, checked first, and never a
+ * fallback for a width tier.
  */
 
 import { useEffect, useState } from "react";
 
-export type Tier = "base" | "xsl" | "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
+export type Tier = "base" | "xsl" | "xs" | "medium" | "wide" | "xl" | "2xl";
 
 export type ColumnMap = Partial<Record<Tier, number>> & { base: number };
 
-// Min-width thresholds for the width tiers. `base` is the unconditional
-// default; `xsl` is selected by height (not width). Mirrors
-// `tailwind.config.js` screens.
-const WIDTH_THRESHOLDS: Array<[Exclude<Tier, "base" | "xsl">, number]> = [
-  ["2xl", 1536],
-  ["xl", 1280],
-  ["lg", 1024],
-  ["md", 768],
-  ["sm", 640],
-  ["xs", 480],
+type WidthTier = Exclude<Tier, "base" | "xsl">;
+
+/** Combination grids; matches `.gl-card-grid` in cards.css. */
+export const COMBINATION_COLUMNS: ColumnMap = { base: 2, xsl: 4, medium: 3, wide: 4, xl: 5 };
+
+const WIDTH_QUERIES: Array<[WidthTier, string]> = [
+  ["2xl", "(min-width: 96em)"],
+  ["xl", "(min-width: 80em)"],
+  ["wide", "(min-width: 68.75em)"],
+  ["medium", "(min-width: 45em)"],
+  ["xs", "(min-width: 30em)"],
 ];
 
-function resolve(cols: ColumnMap, tier: Tier): number {
-  // Walk tier → smaller tiers → base, returning the first defined value.
-  if (tier === "base") return cols.base;
-  const order: Tier[] = ["2xl", "xl", "lg", "md", "sm", "xs", "xsl", "base"];
-  const start = order.indexOf(tier);
-  for (let i = start; i < order.length; i++) {
-    const v = cols[order[i]];
-    if (v !== undefined) return v;
+const SHORT_QUERY = "(max-height: 30em)";
+
+const ORDER: WidthTier[] = WIDTH_QUERIES.map(([tier]) => tier);
+
+export function resolveColumns(
+  cols: ColumnMap,
+  matches: (query: string) => boolean,
+): number {
+  if (cols.xsl !== undefined && matches(SHORT_QUERY)) return cols.xsl;
+  const hit = WIDTH_QUERIES.find(([, query]) => matches(query));
+  if (!hit) return cols.base;
+  for (let i = ORDER.indexOf(hit[0]); i < ORDER.length; i++) {
+    const value = cols[ORDER[i]];
+    if (value !== undefined) return value;
   }
   return cols.base;
 }
 
 function compute(cols: ColumnMap): number {
-  if (typeof window === "undefined") return cols.base;
-  // xsl beats every width tier — a short viewport (landscape phone) is
-  // its own bucket regardless of width.
-  if (window.innerHeight <= 480 && cols.xsl !== undefined) return cols.xsl;
-  const width = window.innerWidth;
-  for (const [tier, min] of WIDTH_THRESHOLDS) {
-    if (width >= min) return resolve(cols, tier);
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return cols.base;
   }
-  return cols.base;
+  return resolveColumns(cols, (query) => window.matchMedia(query).matches);
 }
 
 export function useGridColumns(cols: ColumnMap): number {
   const [count, setCount] = useState(() => compute(cols));
   useEffect(() => {
-    const onResize = () => setCount(compute(cols));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-    // The cols map is stable in practice (defined as a module constant
-    // by callers). We avoid wiring deep equality here.
+    if (typeof window.matchMedia !== "function") return;
+    const lists = [SHORT_QUERY, ...WIDTH_QUERIES.map(([, query]) => query)].map(
+      (query) => window.matchMedia(query),
+    );
+    const onChange = () => setCount(compute(cols));
+    lists.forEach((list) => list.addEventListener("change", onChange));
+    onChange();
+    return () => lists.forEach((list) => list.removeEventListener("change", onChange));
+    // The cols map is a module constant at every call site.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return count;

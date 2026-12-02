@@ -22,9 +22,13 @@ import { adminAuth, adminDb } from "../lib/firebase-admin.js";
 import { verifyUser, optionalVerifyUser } from "../middleware/auth.js";
 import { loadAndAuthorize } from "../middleware/loadAndAuthorize.js";
 import { peopleSearchLimiter } from "../middleware/rate-limit.js";
+import { STAGE_ORDER, initialStageRecords, isPieceStage } from "../lib/piece-stages.js";
+import { createUndoStore } from "../lib/undo-store.js";
+import { validatePlan } from "../lib/comboLayers.js";
 
 const router = Router();
-const STAGE_ORDER = ["greenware", "bisqueware", "fired"];
+const removedMembers = createUndoStore();
+const memberKey = (ownerId, pieceId, userId) => `${ownerId}:${pieceId}:${userId}`;
 
 function collectStagePhotos(stageRecords) {
   if (!Array.isArray(stageRecords)) return [];
@@ -296,10 +300,41 @@ router.delete(
   }),
   async (req, res) => {
     try {
+      const member = ResourceMembers.get("piece", req.params.id, req.params.userId);
       ResourceMembers.remove("piece", req.params.id, req.params.userId);
+      // Remembered briefly so the owner's Undo can put them back as they were.
+      if (member) removedMembers.put(memberKey(req.uid, req.params.id, member.userId), member);
       res.json({ success: true });
     } catch (error) {
       console.error("Remove collaborator error:", error);
+      res.status(500).json({ error: error.message });
+    }
+  },
+);
+
+// POST /:id/collaborators/:userId/restore — undo a removal from the last few
+// minutes: the editor comes back accepted (no new invitation to accept), a
+// cancelled invitation comes back pending. Only what this owner removed.
+router.post(
+  "/:id/collaborators/:userId/restore",
+  verifyUser,
+  loadAndAuthorize(Pieces, "id", {
+    notFound: "Piece not found",
+    resourceType: "piece",
+    require: "owner",
+  }),
+  async (req, res) => {
+    try {
+      const member = removedMembers.take(memberKey(req.uid, req.params.id, req.params.userId));
+      if (!member) {
+        return res.status(410).json({ error: "It's too late to undo that. Invite them again." });
+      }
+      const restored = ResourceMembers.restore("piece", req.params.id, member);
+      res.json({
+        collaborator: { ...restored, profile: await getProfileSummary(member.userId, true) },
+      });
+    } catch (error) {
+      console.error("Restore collaborator error:", error);
       res.status(500).json({ error: error.message });
     }
   },
@@ -328,9 +363,12 @@ router.get(
 // POST / — create a new piece for the authenticated user.
 router.post("/", verifyUser, async (req, res) => {
   try {
-    const { name, clayBody, notes, weight } = req.body;
+    const { name, clayBody, notes, weight, currentStage = "greenware" } = req.body;
     if (!name) {
       return res.status(400).json({ error: "name is required" });
+    }
+    if (!isPieceStage(currentStage)) {
+      return res.status(400).json({ error: "currentStage must be greenware, bisqueware or fired" });
     }
     const now = new Date().toISOString();
     const id = `piece-${Date.now()}-${randomUUID().slice(0, 8)}`;
@@ -341,8 +379,8 @@ router.post("/", verifyUser, async (req, res) => {
       clayBody: clayBody ?? null,
       notes: notes ?? null,
       weight: weight ?? null,
-      currentStage: "greenware",
-      stageRecords: [],
+      currentStage,
+      stageRecords: initialStageRecords(currentStage, now),
       glazes: [],
       inspoCollectionId: null,
       publishedEntries: [],
@@ -386,6 +424,15 @@ router.put(
         isArchived,
       } = req.body;
 
+      // Plan rows: `layers` (application order, up to MAX_LAYERS), or the
+      // legacy glazeId/overGlazeId pair from an older client.
+      let plan;
+      if (glazes !== undefined) {
+        const checked = validatePlan(glazes, req.resource?.glazes);
+        if (checked.error) return res.status(400).json({ error: checked.error });
+        plan = checked.glazes;
+      }
+
       if (isArchived !== undefined && req.access !== "owner") {
         return res.status(403).json({ error: "Only the owner can archive this piece" });
       }
@@ -412,7 +459,7 @@ router.put(
         ...(weight !== undefined && { weight }),
         ...(currentStage !== undefined && { currentStage }),
         ...(stageRecords !== undefined && { stageRecords }),
-        ...(glazes !== undefined && { glazes }),
+        ...(plan !== undefined && { glazes: plan }),
         ...(publishedEntries !== undefined && { publishedEntries }),
         ...(isArchived !== undefined && { isArchived }),
       });

@@ -1,23 +1,36 @@
 /**
  * Glaze Combinations Page
- * Shows all combinations involving a specific glaze (either as top or bottom)
+ * Shows all combinations involving a specific glaze in any layer: on top (the
+ * last layer applied) or under another layer. `?position=bottom` (the URL
+ * value predates N layers) means under.
  */
 
 import { useMemo } from "react";
-import { useParams, Link, useSearchParams } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Button,
+  EmptyState,
+  PageHeader,
+  SegmentedControl,
+  TextField,
+  useLoadingGate,
+} from "@tatious/ui";
+import { CardsSkeleton } from "../components/CardsSkeleton";
 import { useGlaze, useCombinations, useMyGlazes } from "../hooks/useGlazeData";
 import { useHistorySearch } from "../hooks/useHistorySearch";
 import { CombinationGrid } from "../components/CombinationGrid";
-import { SearchInput } from "../components/SearchInput";
 import { PageLayout } from "../components/PageLayout";
-import { SkeletonHeader, SkeletonGrid } from "../components/Skeleton";
-import { getPrimaryImage } from "../utils/glazeUtils";
+import { SearchIcon } from "@tatious/icons";
+import { getPrimaryImage, splitSeries } from "../utils/glazeUtils";
+import { glazePosition, ownsEveryLayer, sortMakeableFirst } from "../lib/comboLayers";
+import { NotFoundPage } from "../components/NotFoundPage";
 
 type PositionFilter = "all" | "top" | "bottom";
 
 export function GlazeCombinationsPage() {
   const { id: glazeId } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
 
   const { data: glaze, isLoading: glazeLoading } = useGlaze(glazeId || "");
   const { data: allCombinations = [], isLoading: combosLoading } =
@@ -42,65 +55,45 @@ export function GlazeCombinationsPage() {
     );
   }, [myGlazes.glazes]);
 
-  // Filter combinations for this glaze in three stages, so the empty state can
-  // tell *which* filter emptied the grid (position → owned → search) instead of
-  // a dead-end "no results".
-
-  // 1. Combos involving this glaze, narrowed by the position facet only.
+  // Every combination with this glaze, narrowed by the position facet, with
+  // the ones you can make first (the glaze page previews the same list).
   const positionCombos = useMemo(() => {
     if (!glazeId) return [];
-    return allCombinations.filter((combo) => {
-      const isTop = combo.topGlaze.glazeId === glazeId;
-      const isBottom = combo.bottomGlaze.glazeId === glazeId;
-      if (!isTop && !isBottom) return false;
-      if (positionFilter === "top" && !isTop) return false;
-      if (positionFilter === "bottom" && !isBottom) return false;
+    const inPosition = allCombinations.filter((combo) => {
+      const { inCombo, top, under } = glazePosition(combo, glazeId);
+      if (!inCombo) return false;
+      if (positionFilter === "top" && !top) return false;
+      if (positionFilter === "bottom" && !under) return false;
       return true;
     });
-  }, [allCombinations, glazeId, positionFilter]);
+    return sortMakeableFirst(inPosition, (id) => ownedGlazeIds.has(id));
+  }, [allCombinations, glazeId, positionFilter, ownedGlazeIds]);
 
-  // 2. Of those, the ones the user can actually make. Unowned-glaze
-  // recommendations belong exclusively on Shop, not this browsing surface.
-  const ownedCombos = useMemo(() => {
-    return positionCombos.filter(
-      (combo) =>
-        ownedGlazeIds.has(combo.topGlaze.glazeId) &&
-        ownedGlazeIds.has(combo.bottomGlaze.glazeId),
-    );
-  }, [positionCombos, ownedGlazeIds]);
+  const makeableCount = useMemo(
+    () => positionCombos.filter((combo) => ownsEveryLayer(combo, (id) => ownedGlazeIds.has(id))).length,
+    [positionCombos, ownedGlazeIds],
+  );
 
-  // 3. Text search.
   const filteredCombinations = useMemo(() => {
-    if (!search) return ownedCombos;
+    if (!search) return positionCombos;
     const searchLower = search.toLowerCase();
-    return ownedCombos.filter((combo) => {
-      const otherGlaze =
-        combo.topGlaze.glazeId === glazeId
-          ? combo.bottomGlaze
-          : combo.topGlaze;
-      return (
-        otherGlaze.displayName.toLowerCase().includes(searchLower) ||
-        combo.topGlaze.displayName.toLowerCase().includes(searchLower) ||
-        combo.bottomGlaze.displayName.toLowerCase().includes(searchLower)
-      );
-    });
-  }, [ownedCombos, search, glazeId]);
+    return positionCombos.filter((combo) =>
+      combo.layers.some((layer) => layer.displayName.toLowerCase().includes(searchLower)),
+    );
+  }, [positionCombos, search]);
 
   // Stats
   const stats = useMemo(() => {
     if (!glazeId) return { total: 0, asTop: 0, asBottom: 0 };
 
-    const combosForGlaze = allCombinations.filter(
-      (c) =>
-        c.topGlaze.glazeId === glazeId || c.bottomGlaze.glazeId === glazeId,
-    );
+    const positions = allCombinations
+      .map((c) => glazePosition(c, glazeId))
+      .filter((position) => position.inCombo);
 
     return {
-      total: combosForGlaze.length,
-      asTop: combosForGlaze.filter((c) => c.topGlaze.glazeId === glazeId)
-        .length,
-      asBottom: combosForGlaze.filter((c) => c.bottomGlaze.glazeId === glazeId)
-        .length,
+      total: positions.length,
+      asTop: positions.filter((position) => position.top).length,
+      asBottom: positions.filter((position) => position.under).length,
     };
   }, [allCombinations, glazeId]);
 
@@ -114,197 +107,118 @@ export function GlazeCombinationsPage() {
     setSearchParams(newParams, { replace: true });
   };
 
-  if (isLoading) {
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(isLoading);
+  if (pageGate.holding || isLoading) {
     return (
-      <PageLayout maxWidth="7xl" padY="8">
-        <SkeletonHeader />
-        <SkeletonGrid count={8} shape="image" cols={4} className="mt-8" />
+      <PageLayout maxWidth="wide">
+        <PageHeader
+          back={{ label: "Glazes", href: "/glazes", onSelect: () => navigate("/glazes") }}
+          title="Combinations"
+        />
+        <CardsSkeleton label="Loading combinations" />
       </PageLayout>
     );
   }
 
   if (!glaze) {
-    return (
-      <PageLayout maxWidth="7xl" padY="8">
-        <div className="text-center py-16">
-          <div className="text-6xl mb-4">🔍</div>
-          <h1 className="text-2xl font-bold text-clay-800 dark:text-clay-200 mb-2">
-            Glaze Not Found
-          </h1>
-          <Link to="/glazes" className="text-terracotta-600 hover:underline">
-            ← Back to Glazes
-          </Link>
-        </div>
-      </PageLayout>
-    );
+    return <NotFoundPage title="Glaze not found" back={{ label: "Glazes", href: "/glazes" }} />;
   }
 
   const thumbnail = getPrimaryImage(glaze);
+  const glazeHref = `/glaze/${glaze.id}`;
 
   return (
-    <PageLayout maxWidth="7xl" padY="8">
-      {/* Header with glaze info */}
-      <div className="mb-6">
+    <PageLayout maxWidth="wide" className={pageGate.settle ? "gl-page-arrive" : undefined}>
+      <div className="glaze-combos__header">
         <Link
-          to={`/glaze/${glaze.id}`}
-          className="inline-flex items-center gap-4 group"
+          to={glazeHref}
+          className="glaze-combos__swatch"
+          aria-label={`${glaze.displayName} details`}
         >
           {thumbnail ? (
-            <img
-              src={thumbnail}
-              alt={glaze.displayName}
-              className="w-16 h-16 object-cover rounded-lg"
-            />
+            <img src={thumbnail} alt="" />
           ) : (
-            <div className="w-16 h-16 bg-clay-200 dark:bg-earth-700 rounded-lg flex items-center justify-center">
-              <span className="text-clay-400 text-2xl">🎨</span>
-            </div>
+            <span aria-hidden="true">{glaze.code.split("-")[0]}</span>
           )}
-          <div>
-            <h1 className="text-2xl font-bold text-clay-800 dark:text-clay-200 group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400 transition-colors">
-              {glaze.displayName} Combinations
-            </h1>
-            <p className="text-sm text-clay-600 dark:text-clay-400">
-              {glaze.brand} · {glaze.series}
-            </p>
-          </div>
         </Link>
+        <PageHeader
+          back={{
+            label: glaze.displayName,
+            href: glazeHref,
+            onSelect: () => navigate(glazeHref),
+          }}
+          eyebrow={`${glaze.brand} · ${splitSeries(glaze.series).name}`}
+          title={`${glaze.displayName} combinations`}
+          description={makeableCount > 0 ? `You can make ${makeableCount} of these` : undefined}
+        />
       </div>
 
-      {/* Filter bar — mirrors the FilterBar / GlazeFilterBar skeleton: full
-          search row on top, facet pills below, then a result count footer.
-          That way the three combo-grid surfaces (/combinations,
-          /glazes/shop, /glaze/:id/combinations) all feel like siblings. */}
-      <div className="bg-clay-100 dark:bg-earth-800 border-2 border-clay-300 dark:border-earth-600 rounded-xl mb-6">
-        <div className="p-4">
-          {/* Search — full width on its own row, mirroring the other bars. */}
-          <div className="mb-3">
-            <SearchInput
-              placeholder="Search combinations..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="bg-clay-50 dark:bg-earth-700"
-            />
-          </div>
-
-          {/* Facet pills */}
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Position — segmented button group, neutral selected color so it
-                doesn't fight the brand-colored pills next to it. */}
-            <div className="inline-flex rounded-lg border border-clay-300 dark:border-earth-500 overflow-hidden">
-              {([
-                { value: "all" as const, label: `All (${stats.total})` },
-                { value: "top" as const, label: `Top (${stats.asTop})` },
-                { value: "bottom" as const, label: `Bottom (${stats.asBottom})` },
-              ]).map(({ value, label }) => (
-                <button
-                  key={value}
-                  onClick={() => updateFilter("position", value)}
-                  className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                    positionFilter === value
-                      ? "bg-sage-200 text-sage-800 dark:bg-sage-800 dark:text-sage-200"
-                      : "bg-clay-50 text-clay-700 dark:bg-earth-700 dark:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-600"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-          </div>
-
-          {/* Footer: result count. */}
-          <div className="mt-3 text-sm text-clay-600 dark:text-clay-400">
-            <span className="font-semibold text-clay-800 dark:text-clay-200">
-              {filteredCombinations.length}
-            </span>{" "}
-            of {positionCombos.length} combinations
-          </div>
+      {/* Same toolbar grammar as /glazes and /combinations: search, facets,
+          then the result count. */}
+      <section className="glaze-toolbar" aria-label="Filter combinations">
+        <TextField
+          label="Search combinations"
+          type="text"
+          inputMode="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          leading={<SearchIcon />}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+        />
+        <div className="glaze-toolbar__row glaze-toolbar__row--split">
+          <SegmentedControl
+            ariaLabel="Glaze position"
+            value={positionFilter}
+            onValueChange={(value) => updateFilter("position", value)}
+            options={[
+              { value: "all", label: `All (${stats.total})` },
+              { value: "top", label: `Top (${stats.asTop})` },
+              { value: "bottom", label: `Under (${stats.asBottom})` },
+            ]}
+          />
+          <p className="glaze-toolbar__count" aria-live="polite">
+            <strong>{filteredCombinations.length}</strong> of{" "}
+            {positionCombos.length} combinations
+          </p>
         </div>
-      </div>
+      </section>
 
-      {/* Grid */}
       {filteredCombinations.length > 0 ? (
         <CombinationGrid combinations={filteredCombinations} />
       ) : positionCombos.length === 0 ? (
         /* This glaze simply has no combinations for the chosen position. */
-        <div className="text-center py-12 max-w-md mx-auto">
-          <div className="text-5xl mb-4">🎨</div>
-          <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-200 mb-1">
-            No combinations yet
-          </h2>
-          <p className="text-clay-600 dark:text-clay-400">
-            {glaze.displayName} doesn&rsquo;t appear{" "}
-            {positionFilter === "top"
-              ? "as the top glaze in any combination"
-              : positionFilter === "bottom"
-                ? "as the bottom glaze in any combination"
-                : "in any combinations"}{" "}
-            yet.
-          </p>
-        </div>
-      ) : ownedCombos.length === 0 ? (
-        /* There ARE catalog combinations here, but none use only inventory
-           glazes. Keep shopping recommendations on the dedicated Shop page. */
-        <div className="text-center py-12 max-w-md mx-auto">
-          <div className="text-5xl mb-4">🏺</div>
-          <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-200 mb-1">
-            {ownedGlazeIds.size === 0
-              ? "You haven't added any glazes yet"
-              : "No combinations you can make yet"}
-          </h2>
-          <p className="text-clay-600 dark:text-clay-400 mb-5">
-            {ownedGlazeIds.size === 0 ? (
-              <>
-                This list only shows combinations you can make with glazes you
-                own.
-              </>
-            ) : (
-              <>
-                None of these combinations use only glazes you own.
-              </>
-            )}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-3">
-            <Link
-              to={ownedGlazeIds.size === 0 ? "/glazes" : "/glazes/shop"}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-terracotta-600 text-white rounded-lg hover:bg-terracotta-700 transition-colors font-medium"
-            >
-              {ownedGlazeIds.size === 0
-                ? "Mark glazes as owned"
-                : "Explore glazes to add"}
-            </Link>
-          </div>
-        </div>
+        <EmptyState
+          centered
+          title="No combinations yet"
+          description={
+            <>
+              {glaze.displayName} doesn&rsquo;t appear{" "}
+              {positionFilter === "top"
+                ? "as the top glaze in any combination"
+                : positionFilter === "bottom"
+                  ? "under another glaze in any combination"
+                  : "in any combinations"}{" "}
+              yet.
+            </>
+          }
+        />
       ) : (
-        /* Owned combos exist, but the search text matched none of them. */
-        <div className="text-center py-12 max-w-md mx-auto">
-          <div className="text-5xl mb-4">🔍</div>
-          <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-200 mb-1">
-            No matches
-          </h2>
-          <p className="text-clay-600 dark:text-clay-400 mb-5">
-            {search ? (
-              <>
-                No combinations match{" "}
-                <span className="font-medium text-clay-700 dark:text-clay-300">
-                  {search}
-                </span>
-                .
-              </>
-            ) : (
-              "No combinations match your current filters."
-            )}
-          </p>
-          {search && (
-            <button
-              onClick={() => setSearch("")}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-terracotta-600 text-white rounded-lg hover:bg-terracotta-700 transition-colors font-medium"
-            >
+        /* Combinations exist here, but the search text matched none of them. */
+        <EmptyState
+          centered
+          title={`No combinations match “${search}”`}
+          description={`Searched every ${glaze.displayName} combination.`}
+          action={
+            <Button variant="secondary" onClick={() => setSearch("")}>
               Clear search
-            </button>
-          )}
-        </div>
+            </Button>
+          }
+        />
       )}
     </PageLayout>
   );

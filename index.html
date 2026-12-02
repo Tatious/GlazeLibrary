@@ -1,25 +1,14 @@
 <!doctype html>
-<html lang="en" class="bg-clay-50 dark:bg-earth-900">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link
-      rel="icon"
-      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b8e6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='13.5' cy='6.5' r='.5' fill='%236b8e6b'/><circle cx='17.5' cy='10.5' r='.5' fill='%236b8e6b'/><circle cx='8.5' cy='7.5' r='.5' fill='%236b8e6b'/><circle cx='6.5' cy='12.5' r='.5' fill='%236b8e6b'/><path d='M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.555C21.965 6.012 17.461 2 12 2z'/></svg>"
-    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
-    <meta
-      name="theme-color"
-      content="#fefdfb"
-      media="(prefers-color-scheme: light)"
-    />
-    <meta
-      name="theme-color"
-      content="#1a1a1a"
-      media="(prefers-color-scheme: dark)"
-    />
+    <!-- Kept in sync with the chosen palette and mode by @tatious/ui. -->
+    <meta name="theme-color" content="#fbf6ee" />
     <meta
       name="description"
       content="Explore AMACO and Mayco glaze combinations for pottery and ceramics"
@@ -28,6 +17,13 @@
     <!-- PWA — installable on iOS (Add to Home Screen) and Android -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Glaze Library" />
+    <meta property="og:description" content="Explore AMACO and Mayco glaze combinations for pottery and ceramics" />
+    <meta property="og:image" content="https://glazelibrary.austinamelia.com/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -36,7 +32,7 @@
 
     <title>Glazes</title>
   </head>
-  <body class="bg-clay-50 dark:bg-earth-900">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

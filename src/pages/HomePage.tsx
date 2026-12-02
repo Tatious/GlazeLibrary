@@ -1,5 +1,6 @@
 /**
- * Home Page - Main combination grid view
+ * Combinations catalog (/combinations): page header with Surprise / Select,
+ * the shared FilterBar, then the virtualized CombinationGrid.
  */
 
 import { useCallback, useMemo } from "react";
@@ -19,8 +20,11 @@ import { useBatchSelect } from "../hooks/useBatchSelect";
 import { useAuth } from "../hooks/useAuth";
 import type { CombinationFilters } from "../types/models";
 import { STORAGE_KEYS } from "../config/storageKeys";
-import { Sparkles } from "../components/Icons";
+import { Button, EmptyState, PageHeader, LoadingRegion } from "@tatious/ui";
+import { CardsSkeleton } from "../components/CardsSkeleton";
+import { SelectModeIcon, ShuffleIcon } from "@tatious/icons";
 import { startSurpriseJourney } from "../utils/surpriseJourney";
+import { ownsEveryLayer } from "../lib/comboLayers";
 
 type BaseFilters = Omit<CombinationFilters, "search">;
 
@@ -52,7 +56,7 @@ export function HomePage() {
 
   const batch = useBatchSelect();
 
-  // Select \u2192 batch-add to a piece/collection, both of which need a user.
+  // Select → batch-add to a piece/collection, both of which need a user.
   const { user } = useAuth();
 
   // No pinned-mode override: the default filter is already "owned" via
@@ -60,7 +64,7 @@ export function HomePage() {
   // to All / Unowned to add aspirational inspo — the backend doesn't gate
   // piece inspo on inventory.
 
-  const { data: allCombinations } = useCombinations();
+  const { data: allCombinations, isLoading } = useCombinations();
   const { data: filteredCombinations } = useFilteredCombinations(filters);
   const myGlazes = useMyGlazes();
 
@@ -70,9 +74,7 @@ export function HomePage() {
   const randomizableCombinations = useMemo(
     () =>
       (filteredCombinations ?? []).filter(
-        (combo) =>
-          (myGlazes.glazes[combo.topGlaze.glazeId]?.owned ?? false) &&
-          (myGlazes.glazes[combo.bottomGlaze.glazeId]?.owned ?? false),
+        (combo) => ownsEveryLayer(combo, (id) => myGlazes.glazes[id]?.owned ?? false),
       ),
     [filteredCombinations, myGlazes.glazes],
   );
@@ -88,47 +90,72 @@ export function HomePage() {
     });
   };
 
+  const resultCount = filteredCombinations?.length ?? 0;
+  const totalCount = allCombinations?.length ?? 0;
+
   return (
     <>
-      {/* Filter Bar */}
-      <FilterBar
-        filters={filters}
-        onFiltersChange={handleFiltersChange}
-        resultCount={filteredCombinations?.length ?? 0}
-        totalCount={allCombinations?.length ?? 0}
-      />
-
-      {/* Grid */}
-      <PageLayout maxWidth="7xl" padY="6">
-        {!batch.active && (filteredCombinations?.length ?? 0) > 0 && (
-          <div className="flex items-center justify-end gap-2 mb-3">
-            {randomizableCombinations.length > 0 && (
-              <button
-                type="button"
-                onClick={handleRandomCombination}
-                className="px-3 py-1.5 text-sm font-medium rounded-lg border border-terracotta-300 dark:border-terracotta-700 text-terracotta-700 dark:text-terracotta-300 hover:bg-terracotta-50 dark:hover:bg-terracotta-900/30 transition-colors flex items-center gap-1.5"
-                title={`Pick a random owned combination from these ${randomizableCombinations.length} results`}
-              >
-                <Sparkles strokeWidth={1.75} />
-                Surprise me
-              </button>
-            )}
-            {user && (
-              <button
-                type="button"
-                onClick={batch.enable}
-                className="px-3 py-1.5 text-sm font-medium rounded-lg border border-clay-300 dark:border-earth-600 text-clay-700 dark:text-clay-200 hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-              >
-                Select
-              </button>
-            )}
-          </div>
-        )}
-        <CombinationGrid
-          combinations={filteredCombinations ?? []}
-          selectionMode={batch.active}
-          selectionStore={batch.store}
+      <PageLayout maxWidth="wide" className="gl-combos">
+        <PageHeader
+          title="Combinations"
+          actions={
+            !batch.active && resultCount > 0 ? (
+              <>
+                {randomizableCombinations.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    onClick={handleRandomCombination}
+                    title={`Pick a random owned combination from these ${randomizableCombinations.length} results`}
+                  >
+                    <ShuffleIcon aria-hidden="true" />
+                    Surprise me
+                  </Button>
+                )}
+                {user && (
+                  <Button variant="secondary" onClick={batch.enable}>
+                    <SelectModeIcon aria-hidden="true" />
+                    Select
+                  </Button>
+                )}
+              </>
+            ) : undefined
+          }
         />
+
+        <FilterBar
+          filters={filters}
+          onFiltersChange={handleFiltersChange}
+          resultCount={resultCount}
+          totalCount={totalCount}
+        >
+          <LoadingRegion loading={isLoading} skeleton={<CardsSkeleton label="Loading combinations" />}>
+            {resultCount === 0 ? (
+              <EmptyState
+                centered
+                title={filters.search ? `No combinations match “${filters.search}”` : "No combinations match these filters"}
+                description={
+                  filters.ownership === "owned"
+                    ? "Searched the combinations you can make."
+                    : "Searched every combination."
+                }
+                action={
+                  <Button
+                    variant="secondary"
+                    onClick={() => handleFiltersChange({})}
+                  >
+                    Show all combinations
+                  </Button>
+                }
+              />
+            ) : (
+              <CombinationGrid
+                combinations={filteredCombinations ?? []}
+                selectionMode={batch.active}
+                selectionStore={batch.store}
+              />
+            )}
+          </LoadingRegion>
+        </FilterBar>
       </PageLayout>
 
       {batch.active && (

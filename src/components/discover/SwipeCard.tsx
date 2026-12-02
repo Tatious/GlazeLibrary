@@ -15,7 +15,9 @@ import {
   useMotionValue,
   useTransform,
 } from "framer-motion";
+import { MediaLabel } from "@tatious/ui";
 import type { Glaze, GlazeCombination } from "../../types/models";
+import { comboName, comboOverLine, topLayer } from "../../lib/comboLayers";
 import {
   getCombinationImage,
   getPrimaryImage,
@@ -71,16 +73,19 @@ export function SwipeCard({ item, onSwipe }: SwipeCardProps) {
       ? getPrimaryImage(item.data)
       : getCombinationImage(item.data);
 
-  const title = item.data.displayName;
+  // Combinations may have no displayName of their own; name them by their layers.
+  const title =
+    item.type === "glaze" ? item.data.displayName : (topLayer(item.data)?.displayName ?? comboName(item.data));
+  const typeLabel = item.type === "glaze" ? "Glaze" : "Combo";
 
   const subtitle =
     item.type === "glaze"
       ? `${item.data.brand} ${item.data.series}`
-      : `${item.data.topGlaze.displayName} over ${item.data.bottomGlaze.displayName}`;
+      : comboOverLine(item.data);
 
   return (
     <motion.div
-      className="absolute inset-0 cursor-grab active:cursor-grabbing select-none"
+      className="gl-swipe"
       style={{ x, rotate, opacity, touchAction: "pan-y" }}
       drag="x"
       dragControls={dragControls}
@@ -91,64 +96,38 @@ export function SwipeCard({ item, onSwipe }: SwipeCardProps) {
       onDragEnd={handleDragEnd}
       whileDrag={{ cursor: "grabbing" }}
     >
-      <div className="w-full h-full bg-white dark:bg-earth-800 rounded-2xl shadow-xl overflow-hidden border border-clay-200 dark:border-earth-700 flex flex-col landscape:flex-row">
-        {/* Image */}
-        <div className="relative h-3/4 landscape:h-full landscape:aspect-square bg-clay-100 dark:bg-earth-700 flex-shrink-0">
+      <article className="gl-swipe__card" aria-label={`${typeLabel}: ${title}, ${subtitle}`}>
+        <div className="gl-swipe__media">
           {imageUrl ? (
-            <img
-              src={imageUrl}
-              alt={title}
-              className="w-full h-full object-cover"
-              draggable={false}
-            />
+            <img src={imageUrl} alt={`${title} ${subtitle}`} draggable={false} />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-clay-400 dark:text-earth-500">
-              No image
-            </div>
+            <div className="gl-swipe__empty">No image</div>
           )}
 
-          {/* Swipe indicators */}
-          <motion.div
-            className="absolute inset-0 flex items-center justify-center bg-moss-500/20"
+          {/* Swipe stamps: printed labels, the photo itself stays untinted. */}
+          <motion.span
+            className="gl-swipe__stamp gl-swipe__stamp--pick"
             style={{ opacity: likeOpacity }}
+            aria-hidden="true"
           >
-            <span className="text-4xl landscape:text-2xl font-bold text-moss-500 border-4 border-moss-500 rounded-lg px-4 py-2 rotate-[-20deg]">
-              PICK
-            </span>
-          </motion.div>
-          <motion.div
-            className="absolute inset-0 flex items-center justify-center bg-clay-500/20"
+            Pick
+          </motion.span>
+          <motion.span
+            className="gl-swipe__stamp gl-swipe__stamp--pass"
             style={{ opacity: nopeOpacity }}
+            aria-hidden="true"
           >
-            <span className="text-4xl landscape:text-2xl font-bold text-clay-500 border-4 border-clay-500 rounded-lg px-4 py-2 rotate-[20deg]">
-              PASS
-            </span>
-          </motion.div>
+            Pass
+          </motion.span>
 
-          {/* Type badge */}
-          <div className="absolute top-3 left-3">
-            <span
-              className={`px-2 py-1 text-xs font-medium rounded-full ${
-                item.type === "glaze"
-                  ? "bg-moss-500 text-white"
-                  : "bg-terracotta-500 text-white"
-              }`}
-            >
-              {item.type === "glaze" ? "Glaze" : "Combo"}
-            </span>
-          </div>
+          <MediaLabel>{typeLabel}</MediaLabel>
         </div>
 
-        {/* Info */}
-        <div className="h-1/4 landscape:h-full landscape:w-1/3 p-4 flex flex-col justify-center">
-          <h3 className="text-lg font-bold text-clay-800 dark:text-clay-200 truncate landscape:whitespace-normal landscape:line-clamp-2">
-            {title}
-          </h3>
-          <p className="text-sm text-clay-500 dark:text-clay-400 truncate landscape:whitespace-normal landscape:line-clamp-3 landscape:mt-2">
-            {subtitle}
-          </p>
+        <div className="gl-swipe__info">
+          <h2 className="gl-swipe__title">{title}</h2>
+          <p className="gl-swipe__subtitle">{subtitle}</p>
         </div>
-      </div>
+      </article>
     </motion.div>
   );
 }

@@ -3,8 +3,9 @@
  * List all glazes with ownership management
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Button, EmptyState, PageHeader, useIsCompact, useLoadingGate } from "@tatious/ui";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import {
   useGlazes,
@@ -16,11 +17,7 @@ import {
 import { useHistorySearch } from "../hooks/useHistorySearch";
 import { useFilterStorage } from "../hooks/useFilterStorage";
 import { useGridColumns, type ColumnMap } from "../hooks/useGridColumns";
-import {
-  useBatchSelect,
-  useIsSelected,
-  type SelectionStore,
-} from "../hooks/useBatchSelect";
+import { useBatchSelect, type SelectionStore } from "../hooks/useBatchSelect";
 import { useAuth } from "../hooks/useAuth";
 import {
   GlazeFilterBar,
@@ -28,18 +25,16 @@ import {
   type GlazesOwnershipFilter,
   type GlazesSortOption,
 } from "../components/glazes/GlazeFilterBar";
+import { matchesBrand } from "../components/glazes/filterOptions";
+import { GlazeCard } from "../components/glazes/GlazeCard";
 import { PageLayout } from "../components/PageLayout";
-import { Spinner } from "../components/Spinner";
 import { BatchAddBar } from "../components/BatchAddBar";
-import { Check, Heart, Shop, Sparkles } from "../components/Icons";
+import { ShopIcon, ShuffleIcon } from "@tatious/icons";
 import type { Glaze, MyGlazesConfig } from "../types/models";
-import { getPrimaryImage } from "../utils/glazeUtils";
+import { getPrimaryImage, splitSeries } from "../utils/glazeUtils";
+import { GLAZE_FILTER_DEFAULTS } from "../components/glazes/filterOptions";
+import { CardsSkeleton } from "../components/CardsSkeleton";
 import { STORAGE_KEYS } from "../config/storageKeys";
-import {
-  imageMorphId,
-  captureImageMorph,
-  useImageMorph,
-} from "../lib/imageMorph";
 import { startSurpriseJourney } from "../utils/surpriseJourney";
 
 export function GlazesPage() {
@@ -68,6 +63,7 @@ export function GlazesPage() {
     useFilterStorage<boolean>(STORAGE_KEYS.GLAZE_SORT_ASC, true);
 
   const batch = useBatchSelect();
+  const isCompact = useIsCompact();
 
   // No pinned-mode override: the default ownership filter is already "owned"
   // via useFilterStorage's seed, but a user pinned to a piece can still flip
@@ -91,15 +87,14 @@ export function GlazesPage() {
     [toggleFavorite],
   );
 
-  // Count combinations per glaze
+  // Count combinations per glaze (once per combination, whichever layers it's in)
   const combinationCounts = useMemo(() => {
     const counts: Record<string, number> = {};
 
     combinations.forEach((combo) => {
-      counts[combo.topGlaze.glazeId] =
-        (counts[combo.topGlaze.glazeId] ?? 0) + 1;
-      counts[combo.bottomGlaze.glazeId] =
-        (counts[combo.bottomGlaze.glazeId] ?? 0) + 1;
+      for (const glazeId of new Set(combo.layers.map((layer) => layer.glazeId))) {
+        counts[glazeId] = (counts[glazeId] ?? 0) + 1;
+      }
     });
 
     return counts;
@@ -122,11 +117,7 @@ export function GlazesPage() {
 
     // Filter by brand (use brand field, case-insensitive)
     if (brandFilter !== "all") {
-      result = result.filter((g) => {
-        const brand = g.brand?.toLowerCase() || "";
-        if (brandFilter === "sps") return brand.includes("seattle");
-        return brand === brandFilter;
-      });
+      result = result.filter((g) => matchesBrand(g.brand, brandFilter));
     }
 
     // Filter by ownership status
@@ -202,97 +193,128 @@ export function GlazesPage() {
       randomizableGlazes.map((glaze) => glaze.id),
     );
     if (!next) return;
-    navigate(`/glaze/${next.id}`, { state: { surprise: next.journey } });
+    navigate(`/glaze/${next.id}`, {
+      state: { surprise: next.journey, fromList: "/glazes" },
+    });
   };
 
-  if (glazesLoading) {
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(glazesLoading);
+  if (pageGate.holding || glazesLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Spinner layout="inline" />
-      </div>
+      <PageLayout maxWidth="wide">
+        <PageHeader title="Glazes" />
+        <CardsSkeleton label="Loading glazes" />
+      </PageLayout>
     );
   }
 
+  // Grid-level actions. Hidden in select mode (the batch bar takes over) and
+  // when nothing matches, since every one acts on the visible results.
+  const showActions = !batch.active && filteredGlazes.length > 0;
+  // Phones move Select into the filter row so the header stays one line.
+  const selectButton =
+    user && showActions ? (
+      <Button variant="secondary" onClick={batch.enable}>
+        Select
+      </Button>
+    ) : null;
+
   return (
     <>
-      <GlazeFilterBar
-        search={search}
-        onSearchChange={setSearch}
-        ownershipFilter={ownershipFilter}
-        onOwnershipFilterChange={setOwnershipFilter}
-        showFavoritesOnly={showFavoritesOnly}
-        onShowFavoritesOnlyChange={setShowFavoritesOnly}
-        brandFilter={brandFilter}
-        onBrandFilterChange={setBrandFilter}
-        sortBy={sortBy}
-        onSortByChange={setSortBy}
-        sortAsc={sortAsc}
-        onSortAscChange={setSortAsc}
-        resultCount={filteredGlazes.length}
-        totalCount={glazes.length}
-      />
+      <PageLayout maxWidth="wide" className={pageGate.settle ? "gl-page-arrive" : undefined}>
+        <PageHeader
+          title="Glazes"
+          actions={
+            showActions ? (
+              <>
+                {/* Inspiration respects the current search and facets but
+                    only recommends something in inventory. */}
+                {randomizableGlazes.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    onClick={handleRandomGlaze}
+                    title={`Pick a random owned glaze from these ${randomizableGlazes.length} results`}
+                  >
+                    <ShuffleIcon />
+                    Surprise me
+                  </Button>
+                )}
+                {/* Shop ranks unowned glazes by how many new combos each
+                    unlocks against the current inventory. */}
+                <Link
+                  to="/glazes/shop"
+                  className="ds-button ds-button--secondary ds-button--md"
+                >
+                  <ShopIcon />
+                  Shop
+                </Link>
+                {/* Select batch-adds glazes to a piece or collection; both
+                    targets need a signed-in user. */}
+                {!isCompact && selectButton}
+              </>
+            ) : undefined
+          }
+        />
 
-      {/* Glaze list */}
-      <PageLayout maxWidth="7xl" padY="6">
-        {!batch.active && filteredGlazes.length > 0 && (
-          <div className="flex items-center justify-end gap-2 mb-3">
-            {/* A lightweight inspiration path that respects the current search
-                and facets while only recommending something in inventory. */}
-            {randomizableGlazes.length > 0 && (
-              <button
-                type="button"
-                onClick={handleRandomGlaze}
-                className="px-3 py-1.5 text-sm font-medium rounded-lg border border-terracotta-300 dark:border-terracotta-700 text-terracotta-700 dark:text-terracotta-300 hover:bg-terracotta-50 dark:hover:bg-terracotta-900/30 transition-colors flex items-center gap-1.5"
-                title={`Pick a random owned glaze from these ${randomizableGlazes.length} results`}
-              >
-                <Sparkles strokeWidth={1.75} />
-                Surprise me
-              </button>
-            )}
-            {/* Shop entry point. Lives next to Select so the two grid-level
-                actions read as a unit. Hidden until the user owns at least
-                one glaze \u2014 Shop ranks unowned glazes by how many new combos
-                each unlocks, which needs an inventory baseline to be useful. */}
-            <Link
-              to="/glazes/shop"
-              className="px-3 py-1.5 text-sm font-medium rounded-lg border border-moss-300 dark:border-moss-700 text-moss-700 dark:text-moss-300 hover:bg-moss-50 dark:hover:bg-moss-900/30 transition-colors flex items-center gap-1.5"
-            >
-              <Shop strokeWidth={1.75} />
-              Shop
-            </Link>
-            {/* Select is the entry point for batch-adding glazes to a piece
-                or collection. Both targets require a signed-in user, so the
-                button is hidden for guests. */}
-            {user && (
-              <button
-                type="button"
-                onClick={batch.enable}
-                className="px-3 py-1.5 text-sm font-medium rounded-lg border border-clay-300 dark:border-earth-600 text-clay-700 dark:text-clay-200 hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-              >
-                Select
-              </button>
-            )}
-          </div>
-        )}
-        {filteredGlazes.length === 0 ? (
-          <div className="text-center py-12">
-            <p className="text-clay-600 dark:text-clay-400">
-              No glazes found matching your criteria.
-            </p>
-          </div>
-        ) : (
-          <VirtualizedGlazeGrid
-            groupedGlazes={groupedGlazes}
-            myGlazes={myGlazes}
-            combinationCounts={combinationCounts}
-            batchActive={batch.active}
-            selectionStore={batch.store}
-            showFavoriteBtn={!!user}
-            showInventoryBtn={isAdmin}
-            onToggleFavorite={handleToggleFavorite}
-            onToggleOwned={handleToggleOwned}
-          />
-        )}
+        <GlazeFilterBar
+          search={search}
+          onSearchChange={setSearch}
+          ownershipFilter={ownershipFilter}
+          onOwnershipFilterChange={setOwnershipFilter}
+          showFavoritesOnly={showFavoritesOnly}
+          onShowFavoritesOnlyChange={setShowFavoritesOnly}
+          brandFilter={brandFilter}
+          onBrandFilterChange={setBrandFilter}
+          sortBy={sortBy}
+          onSortByChange={setSortBy}
+          sortAsc={sortAsc}
+          onSortAscChange={setSortAsc}
+          resultCount={filteredGlazes.length}
+          totalCount={glazes.length}
+          phoneAction={selectButton}
+          onReset={() => {
+            setOwnershipFilter(GLAZE_FILTER_DEFAULTS.ownership);
+            setBrandFilter(GLAZE_FILTER_DEFAULTS.brand);
+            setShowFavoritesOnly(false);
+          }}
+        >
+          {filteredGlazes.length === 0 ? (
+            <EmptyState
+              centered
+              title={search ? `No glazes match “${search}”` : "No glazes match these filters"}
+              description={ownershipFilter === "owned" ? "Searched the glazes you own." : "Searched every glaze."}
+              action={
+                ownershipFilter !== "all" || brandFilter !== "all" || search || showFavoritesOnly ? (
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setSearch("");
+                      setOwnershipFilter("all");
+                      setBrandFilter("all");
+                      setShowFavoritesOnly(false);
+                    }}
+                  >
+                    {ownershipFilter !== "all" || brandFilter !== "all" || showFavoritesOnly ? "Clear filters" : "Clear search"}
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <VirtualizedGlazeGrid
+              groupedGlazes={groupedGlazes}
+              myGlazes={myGlazes}
+              combinationCounts={combinationCounts}
+              showOwnedStatus={ownershipFilter !== "owned"}
+              batchActive={batch.active}
+              selectionStore={batch.store}
+              showFavoriteBtn={!!user}
+              showInventoryBtn={isAdmin}
+              onToggleFavorite={handleToggleFavorite}
+              onToggleOwned={handleToggleOwned}
+            />
+          )}
+        </GlazeFilterBar>
       </PageLayout>
 
       {batch.active && (
@@ -306,248 +328,6 @@ export function GlazesPage() {
         />
       )}
     </>
-  );
-}
-
-// ============================================================================
-// GlazeCard — memoized so toggling selection on one card doesn't re-render
-// the other ~600 cards in the grid. All props are stable refs (callbacks
-// are `useCallback`'d in the parent, glaze objects come from React Query
-// and don't change identity between renders).
-// ============================================================================
-
-interface GlazeCardProps {
-  glaze: Glaze;
-  isOwned: boolean;
-  isFavorite: boolean;
-  comboCount: number;
-  thumbnail: string | null | undefined;
-  batchActive: boolean;
-  selectionStore: SelectionStore;
-  showFavoriteBtn: boolean;
-  showInventoryBtn: boolean;
-  onToggleFavorite: (id: string) => void;
-  onToggleOwned: (id: string) => void;
-}
-
-const GlazeCard = memo(function GlazeCard({
-  glaze,
-  isOwned,
-  isFavorite,
-  comboCount,
-  thumbnail,
-  batchActive,
-  selectionStore,
-  showFavoriteBtn,
-  showInventoryBtn,
-  onToggleFavorite,
-  onToggleOwned,
-}: GlazeCardProps) {
-  // Shared-element morph: this thumbnail flies into (and back from) the
-  // GlazeDetailPage hero across the route change. The ref is attached only in
-  // nav mode below; the effect no-ops until then.
-  const morphRef = useImageMorph(imageMorphId("glaze", glaze.id));
-
-  // In selection mode the card is a selection target. We render a
-  // dedicated subcomponent so it can subscribe to ONLY its own
-  // selection key \u2014 toggling one card never re-renders the others.
-  if (batchActive) {
-    return (
-      <SelectableGlazeCard
-        glaze={glaze}
-        thumbnail={thumbnail}
-        comboCount={comboCount}
-        store={selectionStore}
-      />
-    );
-  }
-
-  const cardClass = `group bg-white dark:bg-earth-800 rounded-xl overflow-hidden border-2 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
-    isOwned
-      ? "border-moss-300 dark:border-moss-700 hover:border-moss-400 dark:hover:border-moss-600"
-      : "border-sage-100 dark:border-earth-600 hover:border-sage-300 dark:hover:border-sage-700"
-  }`;
-
-  return (
-    <div className={`relative ${cardClass}`}>
-      {/* Thumbnail */}
-      <Link
-        to={`/glaze/${glaze.id}`}
-        className="block"
-        onClick={() => captureImageMorph(imageMorphId("glaze", glaze.id))}
-      >
-        {thumbnail ? (
-          <div
-            ref={morphRef}
-            className="aspect-square bg-clay-100 dark:bg-earth-700 overflow-hidden"
-          >
-            <img
-              src={thumbnail}
-              alt={glaze.displayName}
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-            />
-          </div>
-        ) : (
-          <div className="aspect-square bg-gradient-to-br from-clay-200 to-clay-300 dark:from-earth-700 dark:to-earth-600 flex items-center justify-center">
-            <span className="text-4xl font-bold text-clay-400 dark:text-earth-500">
-              {glaze.code.split("-")[0]}
-            </span>
-          </div>
-        )}
-      </Link>
-
-      <div className="p-3">
-        <div className="flex-1 min-w-0">
-          <Link
-            to={`/glaze/${glaze.id}`}
-            className="block hover:text-moss-600 dark:hover:text-moss-400 transition-colors"
-          >
-            <h3 className="font-medium text-clay-800 dark:text-clay-100 truncate">
-              {glaze.name}
-            </h3>
-          </Link>
-          <p className="text-sm text-clay-600 dark:text-clay-400">
-            {glaze.code}
-          </p>
-          <p className="text-xs text-clay-500 dark:text-clay-500 mt-1">
-            Cone {glaze.cone.join("/")}
-          </p>
-        </div>
-        <div className="flex items-end justify-between mt-1">
-          <p className="text-xs text-clay-500 dark:text-clay-500">
-            {comboCount} combo{comboCount !== 1 ? "s" : ""}
-          </p>
-          {(showFavoriteBtn || showInventoryBtn) && (
-            <div className="flex gap-1 ml-2">
-              {showFavoriteBtn && (
-                <button
-                  onClick={() => onToggleFavorite(glaze.id)}
-                  className={`p-1.5 rounded-lg transition-colors ${
-                    isFavorite
-                      ? "bg-terracotta-100 text-terracotta-600 dark:bg-terracotta-900 dark:text-terracotta-400"
-                      : "bg-clay-100 text-clay-500 hover:bg-clay-200 hover:text-clay-600 dark:bg-earth-700 dark:text-clay-400 dark:hover:bg-earth-600"
-                  }`}
-                  title={
-                    isFavorite ? "Remove from favorites" : "Add to favorites"
-                  }
-                >
-                  <Heart filled={isFavorite} />
-                </button>
-              )}
-              {showInventoryBtn && (
-                <button
-                  onClick={() => onToggleOwned(glaze.id)}
-                  className={`p-1.5 rounded-lg transition-colors ${
-                    isOwned
-                      ? "bg-moss-100 text-moss-600 dark:bg-moss-900 dark:text-moss-400"
-                      : "bg-clay-100 text-clay-400 hover:bg-clay-200 dark:bg-earth-700 dark:hover:bg-earth-600"
-                  }`}
-                  title={isOwned ? "Remove from owned" : "Mark as owned"}
-                >
-                  <Check />
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-});
-
-// ============================================================================
-// SelectableGlazeCard
-// Only subscribes when select mode is active. A toggle on this card flips
-// its own key in the store, which notifies only this subscriber \u2014 so the
-// other ~600 cards in the grid don't reconcile.
-// ============================================================================
-
-interface SelectableGlazeCardProps {
-  glaze: Glaze;
-  thumbnail: string | null | undefined;
-  comboCount: number;
-  store: SelectionStore;
-}
-
-function SelectableGlazeCard({
-  glaze,
-  thumbnail,
-  comboCount,
-  store,
-}: SelectableGlazeCardProps) {
-  const selectionKey = `glaze:${glaze.id}`;
-  const isSelected = useIsSelected(store, selectionKey);
-
-  const cardClass = `bg-white dark:bg-earth-800 rounded-xl overflow-hidden border-2 transition-colors cursor-pointer touch-manipulation ${
-    isSelected
-      ? "border-terracotta-500 dark:border-terracotta-400 ring-2 ring-terracotta-300/60 dark:ring-terracotta-700/60"
-      : "border-sage-100 dark:border-earth-600 hover:border-sage-300 dark:hover:border-sage-700"
-  }`;
-
-  const onToggle = () => store.toggle(selectionKey);
-
-  return (
-    <div
-      className={`relative ${cardClass}`}
-      onClick={onToggle}
-      role="button"
-      aria-pressed={isSelected}
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === " " || e.key === "Enter") {
-          e.preventDefault();
-          onToggle();
-        }
-      }}
-    >
-      <div
-        className={`absolute top-2 right-2 z-10 w-8 h-8 rounded-full flex items-center justify-center shadow-md pointer-events-none transition-colors ${
-          isSelected
-            ? "bg-terracotta-500 text-white"
-            : "bg-white/85 dark:bg-earth-900/85 text-clay-400 dark:text-earth-500 backdrop-blur-sm"
-        }`}
-        aria-hidden="true"
-      >
-        {isSelected ? (
-          <Check size="lg" strokeWidth={3} />
-        ) : (
-          <span className="w-4 h-4 rounded-full border-2 border-current" />
-        )}
-      </div>
-      {thumbnail ? (
-        <div className="aspect-square bg-clay-100 dark:bg-earth-700 overflow-hidden">
-          <img
-            src={thumbnail}
-            alt={glaze.displayName}
-            className="w-full h-full object-cover"
-          />
-        </div>
-      ) : (
-        <div className="aspect-square bg-gradient-to-br from-clay-200 to-clay-300 dark:from-earth-700 dark:to-earth-600 flex items-center justify-center">
-          <span className="text-4xl font-bold text-clay-400 dark:text-earth-500">
-            {glaze.code.split("-")[0]}
-          </span>
-        </div>
-      )}
-      <div className="p-3">
-        <div className="flex-1 min-w-0">
-          <h3 className="font-medium text-clay-800 dark:text-clay-100 truncate">
-            {glaze.name}
-          </h3>
-          <p className="text-sm text-clay-600 dark:text-clay-400">
-            {glaze.code}
-          </p>
-          <p className="text-xs text-clay-500 dark:text-clay-500 mt-1">
-            Cone {glaze.cone.join("/")}
-          </p>
-        </div>
-        <div className="flex items-end justify-between mt-1">
-          <p className="text-xs text-clay-500 dark:text-clay-500">
-            {comboCount} combo{comboCount !== 1 ? "s" : ""}
-          </p>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -568,6 +348,7 @@ interface VirtualizedGlazeGridProps {
   groupedGlazes: Record<string, Glaze[]>;
   myGlazes: MyGlazesConfig;
   combinationCounts: Record<string, number>;
+  showOwnedStatus: boolean;
   batchActive: boolean;
   selectionStore: SelectionStore;
   showFavoriteBtn: boolean;
@@ -576,19 +357,35 @@ interface VirtualizedGlazeGridProps {
   onToggleOwned: (id: string) => void;
 }
 
-// Column tiers for the virtualized glaze grid:
+// Matches the design system's card gap (--ds-space-5).
+const GAP = 20;
+
+const rowKey = (row: FlatRow, columnCount: number) =>
+  row.kind === "header"
+    ? `h:${row.series}`
+    : `r:${columnCount}:${row.glazes.map((g) => g.id).join(",")}`;
+
+// Row heights measured in earlier visits, keyed by viewport width and row.
+// Remounting with exact sizes (instead of estimates) means rows above the
+// restored scroll position don't re-measure and nudge it on Back.
+const measuredRowSizes = new Map<string, number>();
+const sizeKey = (key: unknown) => `${window.innerWidth}|${String(key)}`;
+
+// Column tiers for the virtualized glaze grid (about the DS card minimum of
+// 14rem per column on the wide page):
 //   base → 2  (mobile portrait, smallest)
 //   xs   → 3  (>=480w portrait)
 //   xsl  → 4  (landscape phone)
-//   lg   → 4  (>=1024w)
+//   md   → 4  (>=768w)
 //   xl   → 5  (>=1280w)
 //   2xl  → 6  (>=1536w)
-const COLS: ColumnMap = { base: 2, xs: 3, xsl: 4, lg: 4, xl: 5, "2xl": 6 };
+const COLS: ColumnMap = { base: 2, xs: 3, xsl: 4, medium: 4, xl: 5, "2xl": 6 };
 
 function VirtualizedGlazeGrid({
   groupedGlazes,
   myGlazes,
   combinationCounts,
+  showOwnedStatus,
   batchActive,
   selectionStore,
   showFavoriteBtn,
@@ -598,6 +395,23 @@ function VirtualizedGlazeGrid({
 }: VirtualizedGlazeGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const columnCount = useGridColumns(COLS);
+
+  // The grid's document offset: everything above it (header, toolbar) can
+  // change height as it wraps, so re-measure whenever the page resizes.
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => {
+      const top = Math.round(el.getBoundingClientRect().top + window.scrollY);
+      setScrollMargin((prev) => (prev === top ? prev : top));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    if (el.parentElement) observer.observe(el.parentElement);
+    return () => observer.disconnect();
+  }, []);
 
   // Flatten groups → [header, row, row, ..., header, row, row, ...]. Card
   // rows are chunked by `columnCount` so each row is one CSS grid line.
@@ -614,15 +428,28 @@ function VirtualizedGlazeGrid({
     return rows;
   }, [groupedGlazes, columnCount]);
 
+  const getItemKey = useCallback(
+    (index: number) => {
+      const row = flatRows[index];
+      return row ? rowKey(row, columnCount) : index;
+    },
+    [flatRows, columnCount],
+  );
+
   const rowVirtualizer = useWindowVirtualizer({
     count: flatRows.length,
+    getItemKey,
     estimateSize: useCallback(
-      (index: number) => (flatRows[index]?.kind === "header" ? 56 : 300),
-      [flatRows],
+      (index: number) =>
+        measuredRowSizes.get(sizeKey(getItemKey(index))) ??
+        (flatRows[index]?.kind === "header" ? 64 : 320),
+      [flatRows, getItemKey],
     ),
     overscan: 4,
-    gap: 16,
-    scrollMargin: containerRef.current?.offsetTop ?? 0,
+    gap: GAP,
+    scrollMargin,
+    // See CombinationGrid: ScrollManager owns the scroll position, so never start from a stale one.
+    initialOffset: 0,
   });
 
   // When columnCount changes, the per-row layout changes — re-measure so
@@ -631,6 +458,15 @@ function VirtualizedGlazeGrid({
     rowVirtualizer.measure();
   }, [columnCount, rowVirtualizer]);
 
+  useEffect(
+    () => () => {
+      for (const item of rowVirtualizer.takeSnapshot()) {
+        measuredRowSizes.set(sizeKey(item.key), item.size);
+      }
+    },
+    [rowVirtualizer],
+  );
+
   const totalSize = rowVirtualizer.getTotalSize();
   const virtualItems = rowVirtualizer.getVirtualItems();
   const scrollOffset = rowVirtualizer.options.scrollMargin;
@@ -638,11 +474,8 @@ function VirtualizedGlazeGrid({
   return (
     <div
       ref={containerRef}
-      style={{
-        height: `${totalSize}px`,
-        width: "100%",
-        position: "relative",
-      }}
+      className="glaze-grid"
+      style={{ height: `${totalSize}px` }}
     >
       {virtualItems.map((virtualRow) => {
         const row = flatRows[virtualRow.index];
@@ -652,26 +485,28 @@ function VirtualizedGlazeGrid({
             key={virtualRow.key}
             data-index={virtualRow.index}
             ref={rowVirtualizer.measureElement}
+            className="glaze-grid__row"
             style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              width: "100%",
               transform: `translateY(${virtualRow.start - scrollOffset}px)`,
             }}
           >
             {row.kind === "header" ? (
-              <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-100 pt-4 pb-2">
-                {row.series}
-                <span className="ml-2 text-sm font-normal text-clay-500 dark:text-clay-500">
-                  ({row.count})
+              <div
+                className={`glaze-series${virtualRow.index === 0 ? " glaze-series--first" : ""}`}
+              >
+                <h2 className="glaze-series__title">
+                  <SeriesTitle series={row.series} />
+                </h2>
+                <span className="glaze-series__count">
+                  {row.count} glaze{row.count !== 1 ? "s" : ""}
                 </span>
-              </h2>
+              </div>
             ) : (
               <div
-                className="grid gap-4"
+                className="glaze-grid__cards"
                 style={{
                   gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+                  gap: `${GAP}px`,
                 }}
               >
                 {row.glazes.map((glaze) => (
@@ -682,6 +517,7 @@ function VirtualizedGlazeGrid({
                     isFavorite={
                       myGlazes.glazes[glaze.id]?.favorite ?? false
                     }
+                    showOwnedStatus={showOwnedStatus}
                     comboCount={combinationCounts[glaze.id] ?? 0}
                     thumbnail={getPrimaryImage(glaze)}
                     batchActive={batchActive}
@@ -701,3 +537,13 @@ function VirtualizedGlazeGrid({
   );
 }
 
+/** A series heading: the manufacturer code as a quiet prefix, then the name. */
+function SeriesTitle({ series }: { series: string }) {
+  const { code, name } = splitSeries(series);
+  return (
+    <>
+      {code && <span className="glaze-series__code">{code}</span>}
+      {name}
+    </>
+  );
+}

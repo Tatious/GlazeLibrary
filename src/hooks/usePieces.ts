@@ -53,7 +53,13 @@ export function useCreatePiece() {
   const { user } = useAuth();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (vars: { name: string; clayBody?: string | null; notes?: string | null; weight?: string | null }) => {
+    mutationFn: (vars: {
+      name: string;
+      clayBody?: string | null;
+      notes?: string | null;
+      weight?: string | null;
+      currentStage?: PieceStage;
+    }) => {
       if (!user) throw new Error("Not signed in");
       return createPiece(vars);
     },

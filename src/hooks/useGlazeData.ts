@@ -5,6 +5,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { useMemo, useCallback } from "react";
+import { useToast } from "@tatious/ui";
 import {
   fetchGlazes,
   fetchCombinations,
@@ -20,8 +21,12 @@ import {
 import { useAuth } from "./useAuth";
 import { queryKeys } from "../api/queryKeys";
 import { STORAGE_KEYS } from "../config/storageKeys";
+import { getPrimaryImage } from "../utils/glazeUtils";
+import { normalizeComboId, ownsEveryLayer } from "../lib/comboLayers";
+import { matchesCombinationFilters } from "../lib/comboFilters";
 import type {
   CombinationFilters,
+  Glaze,
   GlazeFilters,
   MyGlazesConfig,
 } from "../types/models";
@@ -55,6 +60,27 @@ export function useGlaze(id: string) {
     [query.data, id],
   );
   return { ...query, data };
+}
+
+const thumbMaps = new WeakMap<Glaze[], Map<string, string>>();
+
+/**
+ * Each glaze's primary photo by id, built once per glazes payload and shared
+ * by every card that asks (combination tickets draw both coats' tiles).
+ */
+export function useGlazeThumbnails(): Map<string, string> | undefined {
+  const { data } = useGlazes();
+  if (!data) return undefined;
+  let map = thumbMaps.get(data);
+  if (!map) {
+    map = new Map();
+    for (const glaze of data) {
+      const url = getPrimaryImage(glaze);
+      if (url) map.set(glaze.id, url);
+    }
+    thumbMaps.set(data, map);
+  }
+  return map;
 }
 
 /**
@@ -135,14 +161,17 @@ export function useCombination(id: string) {
   const query = useCombinations();
   const data = useMemo(
     () =>
-      id && query.data ? (query.data.find((c) => c.id === id) ?? null) : undefined,
+      // Old links may spell the id with the brand repeated; fold it first.
+      id && query.data
+        ? (query.data.find((c) => c.id === id || c.id === normalizeComboId(id)) ?? null)
+        : undefined,
     [query.data, id],
   );
   return { ...query, data };
 }
 
 /**
- * Fetch combinations for a specific glaze (as top or bottom).
+ * Fetch combinations that use a specific glaze in any layer.
  *
  * Also derives from the shared `useCombinations()` query — see `useCombination`.
  */
@@ -152,9 +181,7 @@ export function useCombinationsForGlaze(glazeId: string) {
     () =>
       glazeId && query.data
         ? query.data.filter(
-            (c) =>
-              c.topGlaze.glazeId === glazeId ||
-              c.bottomGlaze.glazeId === glazeId,
+            (c) => c.layers.some((layer) => layer.glazeId === glazeId),
           )
         : [],
     [query.data, glazeId],
@@ -189,118 +216,12 @@ export function useFilteredCombinations(filters: CombinationFilters) {
 
   const filtered = useMemo(() => {
     if (!combinations) return [];
-
-    return combinations.filter((combo) => {
-      // Search filter
-      if (filters.search) {
-        const search = filters.search.toLowerCase();
-        // Build display name from top/bottom glazes if not present
-        const displayName =
-          combo.displayName ||
-          `${combo.topGlaze.displayName} over ${combo.bottomGlaze.displayName}`;
-
-        // Include AI tags in search
-        const aiTags = combo.ai?.tags || [];
-        const allTags = [...(combo.tags || []), ...aiTags];
-
-        const matchesSearch =
-          displayName.toLowerCase().includes(search) ||
-          combo.topGlaze.displayName.toLowerCase().includes(search) ||
-          combo.bottomGlaze.displayName.toLowerCase().includes(search) ||
-          allTags.some((t) => t.toLowerCase().includes(search)) ||
-          combo.ai?.finish?.toLowerCase().includes(search) ||
-          combo.ai?.style?.toLowerCase().includes(search) ||
-          combo.ai?.clayBody?.toLowerCase().includes(search);
-
-        if (!matchesSearch) return false;
-      }
-
-      // Top glaze filter
-      if (filters.topGlazeId && combo.topGlaze.glazeId !== filters.topGlazeId) {
-        return false;
-      }
-
-      // Bottom glaze filter
-      if (
-        filters.bottomGlazeId &&
-        combo.bottomGlaze.glazeId !== filters.bottomGlazeId
-      ) {
-        return false;
-      }
-
-      // Cone filter - check entries for matching cone
-      if (filters.cone) {
-        const hasCone = combo.entries?.some((e) => e.cone === filters.cone);
-        if (!hasCone) return false;
-      }
-
-      // Tags filter (any match) - check glaze tags, entry tags, and AI tags
-      if (filters.tags && filters.tags.length > 0) {
-        const topGlazeTags = glazeTagsMap.get(combo.topGlaze.glazeId) || [];
-        const bottomGlazeTags =
-          glazeTagsMap.get(combo.bottomGlaze.glazeId) || [];
-
-        // Get tags from all entries
-        const entryTags = combo.entries?.flatMap((e) => e.tags || []) || [];
-
-        // Get AI-generated tags
-        const aiTags = [
-          ...(combo.ai?.tags || []),
-          ...(combo.ai?.colors || []),
-          ...(combo.ai?.effects || []),
-          combo.ai?.finish,
-          combo.ai?.style,
-        ].filter(Boolean) as string[];
-
-        const combinedTags = [
-          ...topGlazeTags,
-          ...bottomGlazeTags,
-          ...entryTags,
-          ...aiTags,
-        ];
-        const hasMatchingTag = filters.tags.some((t) =>
-          combinedTags
-            .map((tag) => tag.toLowerCase())
-            .includes(t.toLowerCase()),
-        );
-        if (!hasMatchingTag) return false;
-      }
-
-      // Source filter
-      if (filters.source && combo.source !== filters.source) {
-        return false;
-      }
-
-      // Only official filter - check if any entry is official
-      if (filters.onlyOfficial) {
-        const hasOfficialEntry =
-          combo.entries?.some((e) => e.isOfficial) ?? false;
-        if (!hasOfficialEntry) return false;
-      }
-
-      // Ownership filter: "owned" requires both glazes owned, "unowned"
-      // requires at least one missing. Undefined means no filter.
-      if (filters.ownership) {
-        const ownsTop = myGlazes.glazes[combo.topGlaze.glazeId]?.owned ?? false;
-        const ownsBottom =
-          myGlazes.glazes[combo.bottomGlaze.glazeId]?.owned ?? false;
-        if (filters.ownership === "owned" && (!ownsTop || !ownsBottom)) {
-          return false;
-        }
-        if (filters.ownership === "unowned" && ownsTop && ownsBottom) {
-          return false;
-        }
-      }
-
-      // Only favorite filter
-      if (filters.onlyFavorite) {
-        const isFavorite =
-          myGlazes.favoriteCombinations?.includes(combo.id) ?? false;
-        if (!isFavorite) return false;
-      }
-
-      return true;
-    });
+    const context = {
+      glazeTags: glazeTagsMap,
+      isOwned: (glazeId: string) => myGlazes.glazes[glazeId]?.owned ?? false,
+      favoriteIds: myGlazes.favoriteCombinations ?? [],
+    };
+    return combinations.filter((combo) => matchesCombinationFilters(combo, filters, context));
   }, [combinations, filters, myGlazes, glazeTagsMap]);
 
   return { data: filtered, ...rest };
@@ -504,6 +425,7 @@ export function useMyGlazes(): MyGlazesConfig {
 /**
  * Apply an optimistic favorites update, persist to the server, roll back
  * on failure. Used by both the glaze-favorite and combo-favorite toggles.
+ * Resolves false when the save failed and the change was rolled back.
  */
 function applyOptimisticFavoritesUpdate(
   queryClient: QueryClient,
@@ -511,15 +433,36 @@ function applyOptimisticFavoritesUpdate(
   next: MyGlazesConfig,
   prev: MyGlazesConfig,
   label: string,
-): Promise<void> {
+): Promise<boolean> {
   const key = favoritesKey(uid);
   queryClient.setQueryData(key, next);
   writeFavoritesLocal(uid, next);
-  return saveMyGlazesConfig(next).catch((error) => {
-    queryClient.setQueryData(key, prev);
-    writeFavoritesLocal(uid, prev);
-    console.error(`Failed to ${label}:`, error);
-  });
+  return saveMyGlazesConfig(next).then(
+    () => true,
+    (error) => {
+      queryClient.setQueryData(key, prev);
+      writeFavoritesLocal(uid, prev);
+      console.error(`Failed to ${label}:`, error);
+      return false;
+    },
+  );
+}
+
+/**
+ * An optimistic toggle that rolled back says so: a danger toast in the
+ * "<Thing> not <done>" voice, with Try again as its one action.
+ */
+function useToggleFailureToast() {
+  const toast = useToast();
+  return useCallback(
+    (thing: string, retry: () => void) =>
+      toast({
+        tone: "danger",
+        message: `${thing} not saved. Check your connection.`,
+        action: { label: "Try again", onAction: retry },
+      }),
+    [toast],
+  );
 }
 
 /**
@@ -530,9 +473,10 @@ function applyOptimisticFavoritesUpdate(
  */
 export function useToggleGlazeOwned() {
   const queryClient = useQueryClient();
+  const failed = useToggleFailureToast();
 
   return useCallback(
-    async (glazeId: string) => {
+    async function toggleOwned(glazeId: string): Promise<void> {
       // Make sure we never POST a partial inventory derived from a
       // not-yet-loaded cache \u2014 that would wipe other admins' work. If the
       // inventory hasn't been fetched yet, kick the query off and wait.
@@ -545,6 +489,7 @@ export function useToggleGlazeOwned() {
           });
         } catch (error) {
           console.error("Failed to load inventory before toggle:", error);
+          failed("Owned", () => void toggleOwned(glazeId));
           return;
         }
       }
@@ -568,9 +513,10 @@ export function useToggleGlazeOwned() {
         queryClient.setQueryData(INVENTORY_KEY, prev);
         writeInventoryLocal(prev);
         console.error("Failed to toggle owned:", error);
+        failed("Owned", () => void toggleOwned(glazeId));
       }
     },
-    [queryClient],
+    [queryClient, failed],
   );
 }
 
@@ -581,9 +527,10 @@ export function useToggleGlazeFavorite() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const uid = user?.uid;
+  const failed = useToggleFailureToast();
 
   return useCallback(
-    (glazeId: string) => {
+    async function toggleFavorite(glazeId: string): Promise<void> {
       const prev = readFavorites(queryClient, uid);
       const prevEntry = prev.glazes[glazeId];
       const next: MyGlazesConfig = {
@@ -601,15 +548,16 @@ export function useToggleGlazeFavorite() {
           },
         },
       };
-      return applyOptimisticFavoritesUpdate(
+      const saved = await applyOptimisticFavoritesUpdate(
         queryClient,
         uid,
         next,
         prev,
         "toggle favorite",
       );
+      if (!saved) failed("Favorite", () => void toggleFavorite(glazeId));
     },
-    [queryClient, uid],
+    [queryClient, uid, failed],
   );
 }
 
@@ -620,9 +568,10 @@ export function useToggleCombinationFavorite() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const uid = user?.uid;
+  const failed = useToggleFailureToast();
 
   return useCallback(
-    (combinationId: string) => {
+    async function toggleCombinationFavorite(combinationId: string): Promise<void> {
       const prev = readFavorites(queryClient, uid);
       const favs = prev.favoriteCombinations ?? [];
       const newFavs = favs.includes(combinationId)
@@ -633,15 +582,16 @@ export function useToggleCombinationFavorite() {
         lastUpdated: new Date().toISOString(),
         favoriteCombinations: newFavs,
       };
-      return applyOptimisticFavoritesUpdate(
+      const saved = await applyOptimisticFavoritesUpdate(
         queryClient,
         uid,
         next,
         prev,
         "toggle combination favorite",
       );
+      if (!saved) failed("Favorite", () => void toggleCombinationFavorite(combinationId));
     },
-    [queryClient, uid],
+    [queryClient, uid, failed],
   );
 }
 
@@ -753,9 +703,7 @@ export function useGlazeStats() {
       favoriteGlazes: favoriteCount,
       availableCombinations:
         combinations?.filter(
-          (c) =>
-            (myGlazes.glazes[c.topGlaze.glazeId]?.owned ?? false) &&
-            (myGlazes.glazes[c.bottomGlaze.glazeId]?.owned ?? false),
+          (c) => ownsEveryLayer(c, (id) => myGlazes.glazes[id]?.owned ?? false),
         ).length ?? 0,
     };
   }, [glazes, combinations, myGlazes]);

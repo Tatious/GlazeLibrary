@@ -155,8 +155,14 @@ test("owner invites, collaborator accepts and edits, owner revokes", async ({
 
     await ownerPage.reload();
     await expect(ownerPage.getByRole("heading", { name: editedName })).toBeVisible();
-    await ownerPage.getByRole("button", { name: `Remove ${collaborator.displayName}` }).click();
-    await expect(ownerPage.getByText(collaborator.displayName)).toHaveCount(0);
+    // Row actions: the ⋯ menu, then a confirm; the toast offers Undo.
+    await ownerPage
+      .getByRole("button", { name: `More actions for ${collaborator.displayName}` })
+      .click();
+    await ownerPage.getByRole("menuitem", { name: "Remove editor…" }).click();
+    await ownerPage.getByRole("button", { name: "Remove editor", exact: true }).click();
+    await expect(ownerPage.getByText(`Removed ${collaborator.displayName}`)).toBeVisible();
+    await expect(ownerPage.getByRole("list", { name: "Editors and invitations" })).toHaveCount(0);
 
     await collaboratorPage.reload();
     await expect(collaboratorPage.getByText("View only")).toBeVisible();
@@ -202,7 +208,11 @@ test("invalid, self, duplicate, pending, cancellation, and rejection paths", asy
       ownerPage.getByText("That user already has a pending invitation"),
     ).toBeVisible();
 
-    await ownerPage.getByRole("button", { name: "Cancel invitation" }).click();
+    await ownerPage
+      .getByRole("button", { name: `More actions for ${collaborator.displayName}` })
+      .click();
+    await ownerPage.getByRole("menuitem", { name: "Cancel invitation…" }).click();
+    await ownerPage.getByRole("button", { name: "Cancel invitation", exact: true }).click();
     await expect(ownerPage.getByText("Invitation pending")).toHaveCount(0);
 
     await search.fill(collaborator.displayName);

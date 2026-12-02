@@ -27,6 +27,8 @@ node_modules/
 dist/
 **/dist/
 dist-ssr/
+# Classic design build (npm run build:classic)
+dist-classic/
 *.local
 *.tsbuildinfo
 
@@ -61,6 +63,7 @@ server/data/
 # Test output
 playwright-report/
 test-results/
+.test-tmp/
 
 # Python
 __pycache__/

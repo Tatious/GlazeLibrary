@@ -1,54 +1,70 @@
 /**
- * Password field with a built-in show/hide eye toggle. Same look as
- * `<Input>` — adds right padding for the icon button.
+ * Password field with a built-in show/hide toggle. Same look as `<Input>`:
+ * pass `label` for the system's labelled field (the toggle sits in the
+ * box's trailing slot); without it, a bare outlined box with the toggle
+ * inside its right edge.
  */
 
 import { forwardRef, useState, type InputHTMLAttributes } from "react";
-import { Eye, EyeOff } from "./Icons";
+import { Field, IconButton } from "@tatious/ui";
+import { HideIcon, ShowIcon } from "@tatious/icons";
+import type { FieldExtras } from "./Input";
 
 type FocusTone = "sage" | "terracotta";
 type Size = "sm" | "md";
 
-const BASE =
-  "w-full rounded-lg border-2 bg-white dark:bg-earth-700 text-clay-800 dark:text-clay-200 placeholder-clay-400 dark:placeholder-clay-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
-
-const TONE_CLASSES: Record<FocusTone, string> = {
-  sage: "border-clay-300 dark:border-earth-600 focus:outline-none focus:ring-2 focus:ring-sage-500/50 focus:border-sage-400",
-  terracotta:
-    "border-clay-300 dark:border-earth-600 focus:outline-none focus:ring-2 focus:ring-terracotta-500/50 focus:border-terracotta-400",
-};
-
-const SIZE_CLASSES: Record<Size, string> = {
-  sm: "px-3 py-1.5 pr-9 text-sm",
-  md: "px-4 py-2 pr-10 text-sm",
-};
-
 interface PasswordInputProps
-  extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
+  extends Omit<InputHTMLAttributes<HTMLInputElement>, "type">,
+    Omit<FieldExtras, "unit"> {
   tone?: FocusTone;
   inputSize?: Size;
 }
 
 export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(
-  ({ tone = "sage", inputSize = "md", className = "", ...props }, ref) => {
+  (
+    { tone: _tone, inputSize = "md", className = "", label, hint, error, leading, ...props },
+    ref,
+  ) => {
+    void _tone;
     const [visible, setVisible] = useState(false);
+    const toggle = (
+      <IconButton
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="gl-password__toggle"
+        onClick={() => setVisible((v) => !v)}
+        tabIndex={-1}
+        label={visible ? "Hide password" : "Show password"}
+      >
+        {visible ? <HideIcon /> : <ShowIcon />}
+      </IconButton>
+    );
+    if (label !== undefined && label !== null) {
+      return (
+        <Field
+          label={label}
+          hint={hint}
+          error={error}
+          leading={leading}
+          unit={toggle}
+          className={className}
+          disabled={props.disabled}
+        >
+          <input ref={ref} type={visible ? "text" : "password"} {...props} />
+        </Field>
+      );
+    }
     return (
-      <div className="relative">
+      <div className={`gl-password ${className}`.trim()}>
         <input
           ref={ref}
           type={visible ? "text" : "password"}
-          className={`${BASE} ${TONE_CLASSES[tone]} ${SIZE_CLASSES[inputSize]} ${className}`.trim()}
           {...props}
+          aria-invalid={error ? true : props["aria-invalid"]}
+          className={`gl-input ${inputSize === "sm" ? "gl-input--sm" : ""}`.trim()}
         />
-        <button
-          type="button"
-          onClick={() => setVisible((v) => !v)}
-          tabIndex={-1}
-          aria-label={visible ? "Hide password" : "Show password"}
-          className="absolute inset-y-0 right-0 flex items-center px-2.5 text-clay-500 dark:text-clay-400 hover:text-clay-700 dark:hover:text-clay-200 transition-colors"
-        >
-          {visible ? <EyeOff size="sm" /> : <Eye size="sm" />}
-        </button>
+        {toggle}
       </div>
     );
   },

@@ -1,0 +1,726 @@
+/* pieces: app-specific layout and visuals on @tatious/ui tokens (var(--ds-*)).
+ * Covers the Pieces list, piece detail, and the Collections pages. */
+
+/* ---------- Shared bits ---------- */
+
+.pieces-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+.pieces-muted {
+  margin: 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+
+.pieces-prewrap {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pieces-empty { padding-block: var(--ds-space-10); }
+
+.pieces-panel-notice { margin: 0 var(--ds-space-4) var(--ds-space-3); }
+
+/* ---------- Pieces list ---------- */
+
+.pieces-list {
+  display: grid;
+  gap: var(--ds-space-6);
+  min-width: 0;
+}
+
+.pieces-filter { justify-self: start; max-width: 100%; }
+
+/* On phones the labels already name each stage; dropping the icons lets all
+ * four options fit, so "Fired" is never clipped at the edge. */
+@media (max-width: 29.9375em) {
+  .pieces-filter svg { display: none; }
+}
+
+.pieces-group {
+  display: grid;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+
+.pieces-group__header {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  color: var(--ds-ink-2);
+}
+
+.pieces-group__header svg { width: 1.25rem; height: 1.25rem; flex: none; }
+
+.pieces-group__header h2 {
+  margin: 0;
+  color: var(--ds-ink);
+  font-size: var(--ds-type-panel);
+  line-height: var(--ds-type-panel-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.pieces-group__count {
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.pieces-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr)); }
+
+.pieces-card {
+  grid-template-rows: auto auto auto 1fr;
+  gap: var(--ds-space-2);
+  padding: calc(var(--ds-space-3) + 1px);
+}
+
+/* The latest photo is the hero: square, edge to edge, never tinted. */
+.pieces-card__media {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  margin-bottom: var(--ds-space-1);
+  color: var(--ds-ink-faint);
+}
+
+.pieces-card__media > img { object-fit: cover; }
+
+/* The photo bleeds to the card's top edge, matched to its padding. */
+.pieces-card .pieces-card__media.ds-card__media--bleed {
+  margin: calc(-1 * (var(--ds-space-3) + 1px)) calc(-1 * (var(--ds-space-3) + 1px)) var(--ds-space-1);
+}
+
+.pieces-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.pieces-card__owner {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.pieces-card__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pieces-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ds-space-1);
+}
+
+.pieces-archived { margin-top: var(--ds-space-2); }
+.pieces-archived .ds-disclosure__body { padding-top: var(--ds-space-4); }
+
+@media (max-width: 44.9375em) {
+  .pieces-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ds-space-3);
+  }
+}
+
+/* ---------- Piece detail ---------- */
+
+.pieces-detail {
+  display: grid;
+  gap: var(--ds-space-6);
+  align-items: start;
+  min-width: 0;
+}
+
+.pieces-detail__column {
+  display: grid;
+  gap: var(--ds-space-6);
+  align-content: start;
+  min-width: 0;
+}
+
+.pieces-detail__column > * { min-width: 0; }
+
+/* One column below wide screens, in reading order: progress, plan, inspo,
+ * notes, people. From 1100 px Progress and Notes take the wide column; the
+ * plan, the inspo directly under it (its source), and People the side one. */
+@media (max-width: 68.6875em) {
+  .pieces-detail__column { display: contents; }
+  .pieces-detail__progress { order: 1; }
+  .pieces-detail__plan { order: 2; }
+  .pieces-detail__inspo { order: 3; }
+  .pieces-detail__notes { order: 4; }
+  .pieces-detail__people { order: 5; }
+}
+
+@media (min-width: 68.75em) {
+  .pieces-detail { grid-template-columns: minmax(0, 1.6fr) minmax(20rem, 1fr); }
+}
+
+/* Progress: a vertical stepper with the shared step markers (SetupSteps):
+ * done is the accent fill with a tick, the current step an ink ring with its
+ * number, and next/later a line-strong ring in muted ink. */
+.pieces-stages {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pieces-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  column-gap: var(--ds-space-4);
+  padding-bottom: var(--ds-space-6);
+}
+
+.pieces-stage:last-child { padding-bottom: 0; }
+
+.pieces-stage:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 2.375rem;
+  bottom: var(--ds-space-2);
+  left: calc(1rem - 1px);
+  width: 2px;
+  background: var(--ds-line-strong);
+  border-radius: var(--ds-radius-full);
+}
+
+.pieces-stage[data-state="done"]::before { background: var(--ds-outline); }
+
+.pieces-stage__marker {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  color: var(--ds-ink);
+  background: var(--ds-surface-raised);
+  border: var(--ds-stroke) solid var(--ds-outline);
+  border-radius: var(--ds-radius-full);
+  font-size: var(--ds-type-ui);
+  line-height: 1;
+  font-weight: var(--ds-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.pieces-stage[data-state="done"] .pieces-stage__marker {
+  color: var(--ds-on-accent-fill);
+  background: var(--ds-accent-fill);
+}
+
+.pieces-stage:is([data-state="next"], [data-state="later"]) .pieces-stage__marker {
+  color: var(--ds-ink-muted);
+  border-color: var(--ds-line-strong);
+}
+
+.pieces-stage__body {
+  display: grid;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+
+.pieces-stage__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-1) var(--ds-space-3);
+  min-height: 2rem;
+}
+
+.pieces-stage__title {
+  margin: 0;
+  font-size: var(--ds-type-panel);
+  line-height: var(--ds-type-panel-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.pieces-stage:is([data-state="next"], [data-state="later"]) .pieces-stage__title { color: var(--ds-ink-muted); }
+
+.pieces-stage__date {
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.pieces-stage__content {
+  display: grid;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+
+.pieces-stage__notes {
+  margin: 0;
+  color: var(--ds-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pieces-stage__notes-form {
+  display: grid;
+  gap: var(--ds-space-3);
+}
+
+/* Stage photos as square thumbnails on the neutral stage; each opens the
+ * lightbox, so the stage stays a head, thumbnails, notes and actions. */
+.pieces-photos,
+.pieces-photos--single {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.5rem, 7.5rem));
+  gap: var(--ds-space-2);
+}
+
+.pieces-photo {
+  display: block;
+  aspect-ratio: 1;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+  cursor: zoom-in;
+  transition: border-color var(--ds-duration-press) ease, box-shadow var(--ds-duration-press) ease;
+}
+
+@media (hover: hover) {
+  .pieces-photo:hover { border-color: var(--ds-outline); box-shadow: inset 0 0 0 1px var(--ds-outline); }
+}
+
+.pieces-photo > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* Glaze plan */
+.pieces-plan {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pieces-plan__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ds-space-3);
+  padding-block: var(--ds-space-3);
+  border-top: var(--ds-stroke-hair) solid var(--ds-line);
+}
+
+.pieces-plan__row:first-child { border-top: 0; padding-top: 0; }
+.pieces-plan__row--editing { display: block; }
+.pieces-plan + .pieces-plan-form { margin-top: var(--ds-space-3); }
+
+/* Each layer's tile, stacked (LayerSwatches; layers.css). */
+.pieces-plan__thumbs.gl-layer-key { --gl-key-box: 3rem; --gl-key-tile: 2rem; }
+
+.pieces-plan__text { display: grid; gap: 2px; min-width: 0; }
+
+.pieces-plan__zone {
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.pieces-plan__names {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--ds-space-2);
+  margin: 0;
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+
+/* LayerNames: each glaze links to its page; coats and "over" are quiet. */
+.pieces-plan__names .gl-layers__glaze {
+  color: var(--ds-ink);
+  font-weight: var(--ds-weight-semibold);
+  text-decoration: underline;
+  text-decoration-color: var(--ds-line-strong);
+  text-underline-offset: 3px;
+}
+@media (hover: hover) {
+  .pieces-plan__names .gl-layers__glaze:hover { text-decoration-color: currentColor; }
+}
+
+.pieces-plan__names .gl-layers__over { font-style: italic; font-size: var(--ds-type-caption); }
+
+.pieces-plan__notes {
+  margin: var(--ds-space-1) 0 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pieces-plan__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+
+.pieces-plan-form {
+  display: grid;
+  gap: var(--ds-space-3);
+}
+
+/* Glaze inspo tiles */
+.pieces-inspo {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
+  gap: var(--ds-space-3);
+  margin: 0 0 var(--ds-space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.pieces-inspo__card {
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--ds-space-2) + 1px);
+  /* The whole tile drags (useInspoDrag): a vertical swipe still scrolls. */
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The tile whose chip is being dragged stays in place, dimmed. */
+.pieces-inspo__card[data-lifted] { opacity: 0.45; }
+
+.pieces-inspo__link {
+  display: grid;
+  gap: var(--ds-space-2);
+  color: inherit;
+  text-decoration: none;
+}
+
+.pieces-inspo__link:focus-visible { outline-offset: 2px; border-radius: var(--ds-radius-sm); }
+
+.pieces-inspo__media {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  color: var(--ds-ink-faint);
+}
+
+.pieces-inspo__media > img { object-fit: cover; -webkit-user-drag: none; }
+
+.pieces-inspo__label {
+  overflow-wrap: anywhere;
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+/* "In plan" / "In plan ×2": a quiet note, never a block on adding again. */
+.pieces-inspo__planned {
+  margin-top: calc(-1 * var(--ds-space-1));
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.pieces-inspo__remove {
+  position: absolute;
+  top: calc(var(--ds-space-2) + 6px);
+  right: calc(var(--ds-space-2) + 6px);
+  z-index: 1;
+}
+
+/* "Add to plan", or "In plan" once it's planned; on one line across a row of tiles. */
+.pieces-inspo__foot {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: var(--ds-control-sm, 2rem);
+  margin-top: auto;
+  padding-top: var(--ds-space-2);
+}
+
+.pieces-inspo__foot > .ds-button { width: 100%; }
+
+/* ---------- Inspo → plan drag ---------- */
+html.pieces-dragging,
+html.pieces-dragging * {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: grabbing !important;
+}
+
+/* The compact chip that follows the pointer (never the whole tile), and
+ * settles onto a new plan row: ink outline with the lifted offset. */
+.pieces-drag-chip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  box-sizing: border-box;
+  max-width: 16rem;
+  padding: 6px var(--ds-space-3) 6px 6px;
+  overflow: hidden;
+  color: var(--ds-ink);
+  background: var(--ds-surface-raised);
+  border: var(--ds-stroke) solid var(--ds-outline);
+  border-radius: var(--ds-radius-md);
+  box-shadow: var(--ds-shadow-control-hover);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.pieces-drag-chip--settle { max-width: none; }
+
+.pieces-drag-chip > img {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  object-fit: cover;
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+}
+
+.pieces-drag-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The plan's drop slot: where the row will go. Dashed while dragging, the
+ * row's preview with the ink offset when over. */
+.pieces-plan-slot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-height: 3.75rem;
+  margin-top: var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  color: var(--ds-ink-muted);
+  border: var(--ds-stroke) dashed var(--ds-line-strong);
+  border-radius: var(--ds-radius-md);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.pieces-plan-slot:first-child { margin-top: 0; }
+
+.pieces-plan-slot__thumb {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  overflow: hidden;
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) dashed var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+}
+
+.pieces-plan-slot__thumb > img { width: 100%; height: 100%; object-fit: cover; }
+.pieces-plan-slot__text { overflow-wrap: anywhere; }
+
+.pieces-plan-slot[data-over] {
+  color: var(--ds-ink);
+  background: var(--ds-surface-raised);
+  border-style: solid;
+  border-color: var(--ds-outline);
+  box-shadow: var(--ds-shadow-control-hover);
+}
+
+.pieces-plan-slot[data-over] .pieces-plan-slot__thumb { border-style: solid; }
+/* A row that just arrived: the selection tint as an inset rounded row (the hover and selected rows'
+ * radius), between the dividers rather than over them, with the same space-2 around the row's
+ * content on every side. Its shape is fixed; only its opacity fades, so it stays rounded to the end.
+ * The settling chip lands on exactly this box (planSettle reads it). */
+.pieces-plan__row { position: relative; isolation: isolate; }
+.pieces-plan__row::before {
+  content: "";
+  position: absolute;
+  inset: var(--ds-space-1) calc(-1 * var(--ds-space-2));
+  z-index: -1;
+  background: var(--ds-selection-surface);
+  border-radius: var(--ds-radius-md);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 700ms ease-out;
+}
+/* The first row has no divider (or padding) above it: its tint reaches up as far as it reaches out. */
+.pieces-plan__row:first-child::before { top: calc(-1 * var(--ds-space-2)); }
+.pieces-plan__row[data-fresh]::before { opacity: 1; transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pieces-plan__row::before { transition: none; }
+}
+
+/* People picker */
+.pieces-people__form { margin-bottom: var(--ds-space-4); }
+.pieces-people__picker { position: relative; }
+
+.pieces-people__listbox {
+  position: absolute;
+  top: calc(var(--ds-control-field) + var(--ds-space-1));
+  left: 0;
+  right: 0;
+  z-index: 30;
+  max-width: none;
+  max-height: 18rem;
+}
+
+.pieces-people__option { min-height: var(--ds-control-lg); }
+.pieces-people__option[aria-selected="true"] { background: var(--ds-field); }
+
+.pieces-people__option-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+.pieces-people__option-meta {
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-medium);
+}
+
+.pieces-people__hint {
+  margin: 0;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+
+/* ---------- Collections ---------- */
+
+.collections-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+
+.collections-card { gap: var(--ds-space-2); }
+
+/* A three-photo strip: a peek at what's inside. */
+.collections-card__media {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  aspect-ratio: 3 / 1;
+  margin-bottom: var(--ds-space-1);
+  background: var(--ds-line);
+}
+
+.collections-card__tile { display: block; min-width: 0; background: var(--ds-stage); }
+
+.collections-card .collections-card__media.ds-card__media--bleed {
+  margin: calc(-1 * (var(--ds-space-4) + 1px)) calc(-1 * (var(--ds-space-4) + 1px)) var(--ds-space-1);
+}
+.collections-card__tile > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.collections-card__placeholder {
+  display: grid;
+  grid-column: 1 / -1;
+  place-items: center;
+  color: var(--ds-ink-faint);
+  background: var(--ds-stage);
+}
+
+.collections-notes {
+  max-width: 48rem;
+  color: var(--ds-ink);
+}
+
+.collections-items { grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); }
+
+.collections-item { position: relative; }
+
+.collections-item__remove {
+  position: absolute;
+  top: var(--ds-space-3);
+  right: var(--ds-space-3);
+  z-index: 2;
+}
+
+.collections-glaze { gap: var(--ds-space-1); padding: calc(var(--ds-space-3) + 1px); }
+
+.collections-glaze__media {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  margin-bottom: var(--ds-space-2);
+  color: var(--ds-ink-faint);
+}
+
+.collections-glaze__media > img { object-fit: cover; }
+
+.collections-glaze .collections-glaze__media.ds-card__media--bleed {
+  margin: calc(-1 * (var(--ds-space-3) + 1px)) calc(-1 * (var(--ds-space-3) + 1px)) var(--ds-space-2);
+}
+
+.collections-glaze__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-height: 2lh;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 44.9375em) {
+  .collections-items {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ds-space-3);
+  }
+}
+
+/* ---------- New piece: the stage it starts at ---------- */
+.np-stage { display: grid; gap: var(--ds-space-2); }
+.np-stage__label { color: var(--ds-ink); font-size: var(--ds-type-ui); line-height: var(--ds-type-ui-line); font-weight: var(--ds-weight-semibold); }
+.np-stage__hint { color: var(--ds-ink-muted); font-size: var(--ds-type-caption); line-height: var(--ds-type-caption-line); }
+
+/* ---------- Fired step: share the result ---------- */
+.pieces-share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2) var(--ds-space-3);
+  margin-top: var(--ds-space-1);
+  padding-top: var(--ds-space-3);
+  border-top: var(--ds-stroke-hair) solid var(--ds-line);
+}
+
+.pieces-share__text {
+  flex: 1 1 12rem;
+  min-width: 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+
+.pieces-share__text strong { color: var(--ds-ink); font-weight: var(--ds-weight-semibold); }

@@ -1,56 +1,84 @@
 /**
  * Collection Detail Page
- * View a saved discover collection with all liked glazes and combinations.
+ * A saved collection with its glazes and combinations, ways to add more
+ * (glaze grid, combo grid, Discover), ways to send them to a piece, and
+ * edit / delete. /collections/favorites is the hearted glazes and
+ * combinations, shown the same way (no edit or delete; un-hearting removes).
  */
 
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
-import { useGlazes, useCombinations } from "../hooks/useGlazeData";
 import {
-  getCollection,
-  updateCollection,
-  deleteCollection,
-} from "../api/collectionsApi";
+  ActionRow,
+  Button,
+  ConfirmDialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogSurface,
+  EmptyState,
+  IconButton,
+  PageHeader,
+  Panel,
+  TextAreaField,
+  TextField,
+  useToast,
+  type MenuEntry,
+  useLoadingGate,
+  formatDate,
+} from "@tatious/ui";
+import { AddToPieceIcon, CombinationsIcon, DeleteIcon, EditIcon, GlazeSwatchIcon, PiecesIcon, RemoveIcon, ResetIcon } from "@tatious/icons";
+import {
+  useGlazes,
+  useCombinations,
+  useMyGlazes,
+  useToggleCombinationFavorite,
+  useToggleGlazeFavorite,
+} from "../hooks/useGlazeData";
+import { useDeleteCollection, useUpdateCollection } from "../hooks/useCollections";
+import { getCollection } from "../api/collectionsApi";
 import { getPrimaryImage } from "../utils/glazeUtils";
+import { comboName } from "../lib/comboLayers";
 import { useAuth } from "../hooks/useAuth";
 import { useRequireAuth } from "../hooks/useRequireAuth";
-import { Spinner } from "../components/Spinner";
-import { ConfirmAction } from "../components/ConfirmAction";
 import { CombinationCard } from "../components/CombinationCard";
-import { EmptyState } from "../components/EmptyState";
 import { PageLayout } from "../components/PageLayout";
-import {
-  Close,
-  Inbox,
-  Pencil,
-} from "../components/Icons";
 import type { Collection, Glaze, GlazeCombination } from "../types/models";
+import { PageSkeleton } from "../components/PageSkeleton";
+import { NotFoundPage } from "../components/NotFoundPage";
+import { CollectionToPieceDialog, type CollectionToPieceMode } from "../components/CollectionToPieceDialog";
+import { FAVORITES_ID, favoritesCollection } from "../lib/favoritesCollection";
 
 export function CollectionDetailPage() {
-  // Collections are per-user \u2014 redirect signed-out visitors to /login.
+  // Collections are per-user: redirect signed-out visitors to /login.
   useRequireAuth();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const toast = useToast();
   const { user } = useAuth();
   const { data: glazes = [] } = useGlazes();
   const { data: combinations = [] } = useCombinations();
+  const updateCollection = useUpdateCollection();
+  const deleteCollection = useDeleteCollection();
+  const myGlazes = useMyGlazes();
+  const toggleGlazeFavorite = useToggleGlazeFavorite();
+  const toggleCombinationFavorite = useToggleCombinationFavorite();
+  const isFavorites = id === FAVORITES_ID;
 
-  const [collection, setCollection] = useState<Collection | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [storedCollection, setCollection] = useState<Collection | null>(null);
+  const [isLoading, setIsLoading] = useState(!isFavorites);
+  const [toPiece, setToPiece] = useState<CollectionToPieceMode | null>(null);
+  const collection = isFavorites ? favoritesCollection(myGlazes) : storedCollection;
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const loadCollection = useCallback(async () => {
-    if (!id) return;
+    if (!id || id === FAVORITES_ID) return;
     setIsLoading(true);
     const c = await getCollection(id, user?.uid);
     setCollection(c);
-    if (c) {
-      setEditName(c.name);
-      setEditNotes(c.notes || "");
-    }
     setIsLoading(false);
   }, [id, user?.uid]);
 
@@ -58,39 +86,30 @@ export function CollectionDetailPage() {
     loadCollection();
   }, [loadCollection]);
 
-  // Collections attached to a piece are owned by the piece's UI — bounce
-  // the user to the piece so they don't accidentally edit (or delete!) the
-  // inspo board via the standalone collection screen.
+  // Collections attached to a piece are owned by the piece's UI: bounce the
+  // user to the piece so they don't accidentally edit (or delete!) the inspo
+  // board via the standalone collection screen.
   useEffect(() => {
     if (collection?.attachedToPieceId) {
       navigate(`/pieces/${collection.attachedToPieceId}`, { replace: true });
     }
   }, [collection?.attachedToPieceId, navigate]);
 
-  if (isLoading) {
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(isLoading);
+  if (pageGate.holding || isLoading) {
     return (
-      <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center">
-        <Spinner size="md" layout="inline" />
-      </div>
+      <PageSkeleton
+        maxWidth="wide"
+        back={{ label: "Collections", href: "/collections", onSelect: () => navigate("/collections") }}
+        label="Loading collection"
+        variant="cards"
+      />
     );
   }
 
   if (!collection) {
-    return (
-      <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center">
-        <div className="text-center">
-          <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-200">
-            Collection not found
-          </h2>
-          <Link
-            to="/collections"
-            className="mt-4 inline-block text-terracotta-600 dark:text-terracotta-400 hover:underline"
-          >
-            Back to Collections
-          </Link>
-        </div>
-      </div>
-    );
+    return <NotFoundPage title="Collection not found" back={{ label: "Collections", href: "/collections" }} />;
   }
 
   const likedGlazes = collection.likes
@@ -103,325 +122,361 @@ export function CollectionDetailPage() {
     .map((l) => combinations.find((c) => c.id === l.id))
     .filter(Boolean) as GlazeCombination[];
 
+  const rejectedCount = collection.swipeProgress?.rejected?.length ?? 0;
+
+  const openEdit = () => {
+    setEditName(collection.name);
+    setEditNotes(collection.notes || "");
+    setIsEditing(true);
+  };
+
   const handleSave = async () => {
-    if (!editName.trim()) return;
-    await updateCollection(
-      collection.id,
-      {
-        name: editName.trim(),
-        notes: editNotes.trim() || undefined,
-      },
-      user?.uid,
-    );
-    await loadCollection();
-    setIsEditing(false);
+    if (!editName.trim() || updateCollection.isPending) return;
+    try {
+      await updateCollection.mutateAsync({
+        id: collection.id,
+        updates: {
+          name: editName.trim(),
+          notes: editNotes.trim() || undefined,
+        },
+      });
+      await loadCollection();
+      setIsEditing(false);
+    } catch (err) {
+      console.error("Failed to save collection:", err);
+      toast({ message: "Collection not saved", tone: "danger", action: { label: "Try again", onAction: () => void handleSave() } });
+    }
   };
 
   const handleDelete = async () => {
-    await deleteCollection(collection.id, user?.uid);
-    navigate("/collections");
+    try {
+      await deleteCollection.mutateAsync(collection.id);
+      setShowDeleteConfirm(false);
+      toast({ message: "Collection deleted" });
+      navigate("/collections");
+    } catch (err) {
+      console.error("Failed to delete collection:", err);
+      toast({ message: "Collection not deleted", tone: "danger", action: { label: "Try again", onAction: () => void handleDelete() } });
+    }
   };
 
-  const handleRemoveItem = async (
-    type: "glaze" | "combination",
-    itemId: string,
-  ) => {
-    const newLikes = collection.likes.filter(
-      (l) => !(l.type === type && l.id === itemId),
-    );
-    await updateCollection(collection.id, { likes: newLikes }, user?.uid);
-    await loadCollection();
+  const handleRemoveItem = async (type: "glaze" | "combination", itemId: string) => {
+    if (isFavorites) {
+      // Leaving Favorites is un-hearting; Undo hearts it again.
+      const toggle = () =>
+        type === "glaze" ? toggleGlazeFavorite(itemId) : toggleCombinationFavorite(itemId);
+      await toggle();
+      toast({ message: "Removed from Favorites", action: { label: "Undo", onAction: () => void toggle() } });
+      return;
+    }
+    const previous = collection.likes;
+    const newLikes = previous.filter((l) => !(l.type === type && l.id === itemId));
+    try {
+      await updateCollection.mutateAsync({ id: collection.id, updates: { likes: newLikes } });
+      await loadCollection();
+      toast({
+        message: "Removed from the collection",
+        action: {
+          label: "Undo",
+          onAction: () => {
+            updateCollection
+              .mutateAsync({ id: collection.id, updates: { likes: previous } })
+              .then(loadCollection)
+              .catch((err) => {
+                console.error("Failed to restore item:", err);
+                toast({ message: "Item not restored. Check your connection.", tone: "danger" });
+              });
+          },
+        },
+      });
+    } catch (err) {
+      console.error("Failed to remove item:", err);
+      toast({ message: "Item not removed", tone: "danger", action: { label: "Try again", onAction: () => void handleRemoveItem(type, itemId) } });
+    }
   };
 
   // Reset the swipe deck's rejected pile so previously-passed items come
   // back into Discover. Liked items are left untouched.
   const handleResetRejected = async () => {
     if (!collection.swipeProgress?.rejected?.length) return;
-    await updateCollection(
-      collection.id,
-      {
-        swipeProgress: {
-          ...collection.swipeProgress,
-          rejected: [],
+    try {
+      await updateCollection.mutateAsync({
+        id: collection.id,
+        updates: {
+          swipeProgress: {
+            ...collection.swipeProgress,
+            rejected: [],
+          },
         },
-      },
-      user?.uid,
-    );
-    await loadCollection();
+      });
+      await loadCollection();
+      toast({ message: "Passed items will show in Discover again" });
+    } catch (err) {
+      console.error("Failed to reset hidden items:", err);
+      toast({ message: "Hidden items not reset", tone: "danger", action: { label: "Try again", onAction: () => void handleResetRejected() } });
+    }
   };
 
+  const itemCount = collection.likes.length;
+  const picks = `${itemCount} pick${itemCount === 1 ? "" : "s"}`;
+  // A collection is a shortlist for pieces: send it to one, or start one.
+  const menuItems: MenuEntry[] = [
+    ...(itemCount > 0 && user
+      ? [
+          {
+            id: "to-piece",
+            label: "Add to a piece…",
+            description: `Copy its ${picks} to a piece`,
+            icon: <AddToPieceIcon aria-hidden="true" />,
+            onSelect: () => setToPiece("existing"),
+          },
+          {
+            id: "new-piece",
+            label: "New piece from these…",
+            description: `Its ${picks} become the inspo`,
+            icon: <PiecesIcon aria-hidden="true" />,
+            onSelect: () => setToPiece("new"),
+          },
+        ]
+      : []),
+    ...(isFavorites
+      ? []
+      : [
+          ...(itemCount > 0 && user ? [{ id: "sep-delete", separator: true as const }] : []),
+          {
+            id: "delete",
+            label: "Delete collection…",
+            icon: <DeleteIcon aria-hidden="true" />,
+            tone: "danger" as const,
+            onSelect: () => setShowDeleteConfirm(true),
+          },
+        ]),
+  ];
+
   return (
-    <PageLayout maxWidth="7xl" padY="6">
-      {/* Breadcrumb — same pattern as PieceDetail so the two
-          container-detail pages feel like siblings. */}
-      <div className="flex items-center gap-2 text-sm mb-3">
-        <Link
-          to="/collections"
-          className="text-clay-500 dark:text-clay-400 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors"
-        >
-          Collections
-        </Link>
-        <span className="text-clay-400 dark:text-clay-500">›</span>
-        <span className="text-clay-600 dark:text-clay-300 truncate">
-          {collection.name}
-        </span>
-      </div>
-
-      {/* Page-flush title + edit pencil (icon-only, matches PieceDetail).
-          Destructive Delete moved to a dedicated Actions section below
-          so the header isn't a mixed bag of save / destroy controls. */}
-      <div className="mb-4 flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-            {isEditing ? (
-              <input
-                type="text"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                className="w-full px-3 py-1 text-2xl font-bold bg-white dark:bg-earth-700 border border-clay-300 dark:border-earth-600 rounded-lg text-clay-800 dark:text-clay-200 focus:outline-none focus:ring-2 focus:ring-terracotta-500"
-                autoFocus
-              />
-            ) : (
-              <h1 className="text-2xl font-bold text-clay-800 dark:text-clay-200 truncate">
-                {collection.name}
-              </h1>
-            )}
-            <p className="text-sm text-clay-500 dark:text-clay-400 mt-1">
-              Created {new Date(collection.createdAt).toLocaleDateString()}
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {isEditing ? (
-              <>
-                <button
-                  onClick={() => setIsEditing(false)}
-                  className="px-3 py-1.5 text-sm text-clay-600 dark:text-clay-400 hover:text-clay-800 dark:hover:text-clay-200"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSave}
-                  disabled={!editName.trim()}
-                  className="px-3 py-1.5 text-sm bg-terracotta-500 text-white rounded-lg hover:bg-terracotta-600 disabled:opacity-50 transition-colors"
-                >
-                  Save
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={() => setIsEditing(true)}
-                className="p-2 rounded-lg text-clay-500 hover:text-clay-700 dark:hover:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-700 transition-colors"
-                title="Edit"
-                aria-label="Edit collection"
-              >
-                <Pencil />
-              </button>
-            )}
-          </div>
-        </div>
-
-      {/* Delete confirmation modal */}
-      {showDeleteConfirm && (
-        <ConfirmAction
-          layout="modal"
-          message={
-            <>
-              <p className="text-base font-semibold text-clay-800 dark:text-clay-200 mb-2">
-                Delete Collection?
-              </p>
-              <p className="text-clay-600 dark:text-clay-400">
-                This will permanently delete "{collection.name}" and all its
-                saved items. This cannot be undone.
-              </p>
-            </>
-          }
-          confirmLabel="Delete"
-          onConfirm={handleDelete}
-          onCancel={() => setShowDeleteConfirm(false)}
+    <PageLayout maxWidth="wide" className={pageGate.settle ? "gl-page-arrive" : undefined}>
+      <PageHeader
+        back={{ label: "Collections", href: "/collections", onSelect: () => navigate("/collections") }}
+        title={collection.name}
+        description={
+          isFavorites
+            ? `${itemCount} item${itemCount === 1 ? "" : "s"}`
+            : `Created ${formatDate(collection.createdAt)} · ${itemCount} item${itemCount === 1 ? "" : "s"}`
+        }
+        actions={
+          isFavorites ? undefined : (
+            <Button variant="secondary" onClick={openEdit} aria-label="Edit collection">
+              <EditIcon />
+              Edit
+            </Button>
+          )
+        }
+        menu={
+          menuItems.length
+            ? {
+                label: "More collection actions",
+                title: collection.name,
+                description: `Collection · ${itemCount} item${itemCount === 1 ? "" : "s"}`,
+                items: menuItems,
+              }
+            : undefined
+        }
+      />
+      {user && (
+        <CollectionToPieceDialog
+          mode={toPiece}
+          collection={collection}
+          userId={user.uid}
+          onClose={() => setToPiece(null)}
         />
       )}
 
-      {/* Add-picks pill row — matches PieceDetail's Glaze Inspo "Browse" /
-          "Add more" row. Three parallel entry points all converge on the
-          same `likes` array. Reset-hidden affordance sits beside the pills
-          when the swipe deck has anything to surface. */}
-      {!isEditing && (
-        <div className="mb-4 flex items-center gap-2 flex-wrap">
-          <span className="text-sm text-clay-400 dark:text-clay-500">
-            {collection.likes.length === 0 ? "Browse:" : "Add more:"}
-          </span>
+      {collection.notes && <p className="pieces-prewrap collections-notes">{collection.notes}</p>}
+
+      {/* Three parallel ways to add picks, all converging on the same
+          `likes` array: select mode on the glaze grid or the combo grid
+          (`?addTo=collection:{id}`), or the Discover swipe deck. Favorites
+          fill from the hearts instead. */}
+      {!isFavorites && (
+      <Panel
+        title="Add picks"
+        shape="feature"
+        description="Pick from the glaze or combo grid, or swipe through Discover."
+      >
+        <ActionRow role="group" aria-label="Add picks">
           <Link
             to={`/glazes?addTo=collection:${collection.id}`}
-            className="px-3 py-1 rounded-full text-sm font-medium bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-300 hover:bg-terracotta-100 dark:hover:bg-terracotta-900/30 hover:text-terracotta-700 dark:hover:text-terracotta-400 transition-colors"
+            className="ds-button ds-button--secondary ds-button--sm"
           >
+            <GlazeSwatchIcon />
             Glazes
           </Link>
           <Link
             to={`/combinations?addTo=collection:${collection.id}`}
-            className="px-3 py-1 rounded-full text-sm font-medium bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-300 hover:bg-terracotta-100 dark:hover:bg-terracotta-900/30 hover:text-terracotta-700 dark:hover:text-terracotta-400 transition-colors"
+            className="ds-button ds-button--secondary ds-button--sm"
           >
+            <CombinationsIcon />
             Combos
           </Link>
-          <button
-            type="button"
-            onClick={() => navigate(`/discover/use?edit=${collection.id}`)}
-            className="px-3 py-1 rounded-full text-sm font-medium bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-300 hover:bg-terracotta-100 dark:hover:bg-terracotta-900/30 hover:text-terracotta-700 dark:hover:text-terracotta-400 transition-colors"
-          >
+          <Button size="sm" variant="secondary" onClick={() => navigate(`/discover/use?edit=${collection.id}`)}>
             Discover
-          </button>
-          {(collection.swipeProgress?.rejected?.length ?? 0) > 0 && (
-            <button
-              type="button"
-              onClick={handleResetRejected}
-              className="ml-auto text-xs text-terracotta-600 dark:text-terracotta-400 hover:underline"
+          </Button>
+          {rejectedCount > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void handleResetRejected()}
               title="Show items you previously swiped left on"
             >
-              Reset {collection.swipeProgress?.rejected.length} hidden
-            </button>
+              <ResetIcon aria-hidden="true" />
+              Reset {rejectedCount} hidden
+            </Button>
           )}
-        </div>
+        </ActionRow>
+      </Panel>
       )}
 
-      {/* Notes section (editing mode) */}
-      {isEditing && (
-        <div className="mb-4">
-          <label className="block text-sm font-medium text-clay-700 dark:text-clay-300 mb-2">
-            Notes
-          </label>
-          <textarea
-            value={editNotes}
-            onChange={(e) => setEditNotes(e.target.value)}
-            placeholder="Add notes about this collection..."
-            rows={3}
-            className="w-full px-3 py-2 text-sm bg-white dark:bg-earth-700 border border-clay-300 dark:border-earth-600 rounded-lg text-clay-800 dark:text-clay-200 placeholder-clay-400 dark:placeholder-clay-500 focus:outline-none focus:ring-2 focus:ring-terracotta-500"
-          />
-        </div>
-      )}
-
-      {/* Notes display */}
-      {!isEditing && collection.notes && (
-        <div className="mb-4 p-3 bg-clay-50 dark:bg-earth-800 rounded-lg border border-clay-200 dark:border-earth-700">
-          <p className="text-sm text-clay-700 dark:text-clay-300">
-            {collection.notes}
-          </p>
-        </div>
-      )}
-
-        {/* Liked glazes */}
-        {likedGlazes.length > 0 && (
-          <div className="mb-6">
-            <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-200 mb-3">
-              Glazes
-            </h2>
-            <div className="grid grid-cols-2 xsl:grid-cols-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-              {likedGlazes.map((glaze) => (
-                <div
-                  key={glaze.id}
-                  className="group relative bg-white dark:bg-earth-800 rounded-lg overflow-hidden border border-clay-200 dark:border-earth-700"
-                >
+      {likedGlazes.length > 0 && (
+        <section className="pieces-group" aria-labelledby="collection-glazes-heading">
+          <div className="pieces-group__header">
+            <GlazeSwatchIcon size={20} />
+            <h2 id="collection-glazes-heading">Glazes</h2>
+            <span className="pieces-group__count">{likedGlazes.length}</span>
+          </div>
+          <ul className="ds-cards collections-items">
+            {likedGlazes.map((glaze) => {
+              const image = getPrimaryImage(glaze);
+              return (
+                <li key={glaze.id} className="collections-item">
                   <Link
                     to={`/glaze/${glaze.id}`}
                     state={{ fromCollection: collection.id }}
+                    className="ds-card collections-glaze"
                   >
-                    <div className="aspect-square bg-clay-100 dark:bg-earth-700">
-                      {getPrimaryImage(glaze) ? (
-                        <img
-                          src={getPrimaryImage(glaze) || ""}
-                          alt={glaze.displayName}
-                          className="w-full h-full object-cover"
-                        />
+                    <span className="ds-card__media ds-card__media--bleed collections-glaze__media">
+                      {image ? (
+                        <img src={image} alt="" loading="lazy" decoding="async" />
                       ) : (
-                        <div className="w-full h-full flex items-center justify-center text-clay-400">
-                          No image
-                        </div>
+                        <GlazeSwatchIcon size={32} />
                       )}
-                    </div>
-                    <div className="p-2">
-                      <p className="text-sm font-medium text-clay-800 dark:text-clay-200 truncate">
-                        {glaze.displayName}
-                      </p>
-                      <p className="text-xs text-clay-500 dark:text-clay-400 truncate">
-                        {glaze.brand}
-                      </p>
-                    </div>
+                    </span>
+                    <span className="ds-card__title collections-glaze__title">{glaze.displayName}</span>
+                    <span className="ds-card__meta">{glaze.brand}</span>
                   </Link>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleRemoveItem("glaze", glaze.id);
-                    }}
-                    className="absolute top-1.5 right-1.5 w-9 h-9 flex items-center justify-center rounded-full bg-white/90 dark:bg-earth-900/85 text-clay-700 dark:text-clay-200 hover:bg-red-500 hover:text-white dark:hover:bg-red-500 dark:hover:text-white shadow-md backdrop-blur-sm transition-colors touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                    title="Remove from collection"
-                    aria-label={`Remove ${glaze.displayName} from collection`}
+                  <IconButton
+                    size="sm"
+                    className="collections-item__remove"
+                    onClick={() => void handleRemoveItem("glaze", glaze.id)}
+                    label={`Remove ${glaze.displayName} from ${isFavorites ? "Favorites" : "collection"}`}
+                    title={isFavorites ? "Remove from Favorites" : "Remove from collection"}
                   >
-                    <Close strokeWidth={2.5} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+                    <RemoveIcon />
+                  </IconButton>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
-        {/* Liked combinations — uses the canonical CombinationCard so it
-            matches every other combo grid in the app (/combinations, the
-            shop, In Combinations on glaze detail). The remove button sits
-            on top because CombinationCard itself doesn't know about the
-            collection. */}
-        {likedCombinations.length > 0 && (
-          <div className="mb-4">
-            <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-200 mb-3">
-              Combinations ({likedCombinations.length})
-            </h2>
-            <div className="grid grid-cols-2 xsl:grid-cols-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-              {likedCombinations.map((combo) => (
-                <div key={combo.id} className="relative">
-                  <CombinationCard combination={combo} />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleRemoveItem("combination", combo.id);
-                    }}
-                    className="absolute top-1.5 right-1.5 w-9 h-9 flex items-center justify-center rounded-full bg-white/90 dark:bg-earth-900/85 text-clay-700 dark:text-clay-200 hover:bg-red-500 hover:text-white dark:hover:bg-red-500 dark:hover:text-white shadow-md backdrop-blur-sm transition-colors touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                    title="Remove from collection"
-                    aria-label={`Remove ${combo.topGlaze.displayName} over ${combo.bottomGlaze.displayName} from collection`}
-                  >
-                    <Close strokeWidth={2.5} />
-                  </button>
-                </div>
-              ))}
-            </div>
+      {/* Combinations use the canonical CombinationCard so they match every
+          other combo grid; the remove button sits on top because the card
+          itself doesn't know about the collection. */}
+      {likedCombinations.length > 0 && (
+        <section className="pieces-group" aria-labelledby="collection-combos-heading">
+          <div className="pieces-group__header">
+            <CombinationsIcon size={20} />
+            <h2 id="collection-combos-heading">Combinations</h2>
+            <span className="pieces-group__count">{likedCombinations.length}</span>
           </div>
-        )}
+          <ul className="ds-cards collections-items">
+            {likedCombinations.map((combo) => (
+              <li key={combo.id} className="collections-item">
+                <CombinationCard combination={combo} />
+                <IconButton
+                  size="sm"
+                  className="collections-item__remove"
+                  onClick={() => void handleRemoveItem("combination", combo.id)}
+                  label={`Remove ${comboName(combo)} from ${isFavorites ? "Favorites" : "collection"}`}
+                  title={isFavorites ? "Remove from Favorites" : "Remove from collection"}
+                >
+                  <RemoveIcon />
+                </IconButton>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
-        {/* Empty state */}
-        {collection.likes.length === 0 && (
-          <EmptyState
-            variant="bare"
-            icon={<Inbox size="2xl" />}
-            title="This collection is empty."
-          />
-        )}
+      {itemCount === 0 && (
+        <EmptyState
+          title={isFavorites ? "No favorites yet" : "This collection is empty"}
+          description={
+            isFavorites
+              ? "Tap ♡ on a glaze or combination and it shows up here."
+              : "Add glazes or combos from the grids, or swipe through Discover."
+          }
+        />
+      )}
 
-        {/* Destructive Actions — lives at the bottom rather than in the
-            header so it doesn't sit next to constructive actions like Edit.
-            Mirrors PieceDetail's Actions section so the two pages stay
-            structurally identical. */}
-        {!isEditing && (
-          <div className="mt-8 pt-4 border-t border-clay-200 dark:border-earth-700">
-            <h2 className="text-sm font-semibold text-clay-500 dark:text-clay-400 uppercase tracking-wide mb-3">
-              Actions
-            </h2>
-            <button
-              onClick={() => setShowDeleteConfirm(true)}
-              className="px-4 py-2 text-sm rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
-            >
-              Delete collection
-            </button>
-          </div>
-        )}
+      <DialogSurface
+        open={isEditing}
+        onClose={() => setIsEditing(false)}
+        tier="task"
+        ariaLabelledBy="collection-edit-title"
+        busy={updateCollection.isPending}
+      >
+        <DialogHeader
+          title="Edit collection"
+          titleId="collection-edit-title"
+          description="Rename it or add notes."
+          onClose={() => setIsEditing(false)}
+        />
+        <form
+          className="contents"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSave();
+          }}
+        >
+          <DialogBody>
+            <TextField
+              label="Collection name"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              required
+              autoFocus
+            />
+            <TextAreaField
+              label="Notes"
+              placeholder="Add notes about this collection…"
+              value={editNotes}
+              onChange={(e) => setEditNotes(e.target.value)}
+              rows={4}
+            />
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="dismiss" disabled={updateCollection.isPending} onClick={() => setIsEditing(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!editName.trim()} loading={updateCollection.isPending} loadingLabel="Saving…">
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogSurface>
+
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        tone="danger"
+        title="Delete this collection?"
+        description={`“${collection.name}” and all its saved items are deleted. This can't be undone.`}
+        confirmLabel="Delete collection"
+        busy={deleteCollection.isPending}
+        busyLabel="Deleting…"
+        onConfirm={() => void handleDelete()}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </PageLayout>
   );
 }

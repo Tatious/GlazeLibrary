@@ -1,23 +1,27 @@
 /**
- * Sticky filter bar on the Glazes page.
- *
- * Full-width header (so its background bleeds edge-to-edge) with a constrained
- * inner block — that's why it can't use `<PageLayout>` and has its own
- * safe-area insets. (One of the few places in the codebase that legitimately
- * needs the inline style; the inline-style ESLint rule is disabled per line.)
- *
- * Pure controlled UI: search / ownership / favorites / brand / sort / sort
- * direction all come from the page (via `useFilterStorage`). The only logic
- * the bar owns is the toggle-asc-on-resort UX (`handleSort`).
+ * Filter header of the Glazes page: describes its search, sort and filters
+ * (ownership, brand, Favorites) for the shared `CatalogToolbar`, which lays
+ * them out. Pure controlled UI: every value comes from the page (via
+ * `useFilterStorage`).
  */
 
-import { SearchInput } from "../SearchInput";
+import type { ReactNode } from "react";
+import { FavoriteIcon, SortAscendingIcon, SortDescendingIcon } from "@tatious/icons";
 import { useAuth } from "../../hooks/useAuth";
-import { Heart } from "../Icons";
+import { CatalogToolbar } from "../filters/CatalogToolbar";
+import type { CatalogFacet } from "../filters/catalogModel";
+import {
+  BRAND_OPTIONS,
+  GLAZE_FILTER_DEFAULTS,
+  GLAZE_SORT_OPTIONS,
+  glazeSortValue,
+  parseGlazeSort,
+  type GlazesBrandFilter,
+  type GlazesOwnershipFilter,
+  type GlazesSortOption,
+} from "./filterOptions";
 
-export type GlazesSortOption = "name" | "code" | "combinations";
-export type GlazesOwnershipFilter = "all" | "owned" | "unowned";
-export type GlazesBrandFilter = "all" | "amaco" | "mayco" | "sps";
+export type { GlazesBrandFilter, GlazesOwnershipFilter, GlazesSortOption };
 
 interface GlazeFilterBarProps {
   search: string;
@@ -34,25 +38,18 @@ interface GlazeFilterBarProps {
   onSortAscChange: (value: boolean) => void;
   resultCount: number;
   totalCount: number;
+  /** Puts every filter (and the sort) back to its default. */
+  onReset: () => void;
+  /** Phones: a page action that sits beside Filters (Select). */
+  phoneAction?: ReactNode;
+  /** The results (the facet sidebar layout sits beside them). */
+  children: ReactNode;
 }
 
-const OWNERSHIP_OPTIONS: { value: GlazesOwnershipFilter; label: string }[] = [
+const OWNERSHIP_OPTIONS = [
   { value: "all", label: "All" },
   { value: "owned", label: "Owned" },
   { value: "unowned", label: "Unowned" },
-];
-
-const BRAND_OPTIONS: { value: GlazesBrandFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "amaco", label: "AMACO" },
-  { value: "mayco", label: "MAYCO" },
-  { value: "sps", label: "SPS" },
-];
-
-const SORT_OPTIONS: { key: GlazesSortOption; label: string }[] = [
-  { key: "name", label: "Name" },
-  { key: "code", label: "Code" },
-  { key: "combinations", label: "Combos" },
 ];
 
 export function GlazeFilterBar({
@@ -70,124 +67,77 @@ export function GlazeFilterBar({
   onSortAscChange,
   resultCount,
   totalCount,
+  onReset,
+  phoneAction,
+  children,
 }: GlazeFilterBarProps) {
-  // Favorites are per-user \u2014 hide the filter pill for signed-out visitors.
+  // Favorites are per-user — hide the filter for signed-out visitors.
   const { user } = useAuth();
-  const handleSort = (option: GlazesSortOption) => {
-    if (sortBy === option) {
-      onSortAscChange(!sortAsc);
-    } else {
-      onSortByChange(option);
-      onSortAscChange(true);
-    }
-  };
+
+  const facets: CatalogFacet[] = [
+    {
+      kind: "choice",
+      id: "ownership",
+      label: "Ownership",
+      value: ownershipFilter,
+      neutral: "all",
+      initial: GLAZE_FILTER_DEFAULTS.ownership,
+      options: OWNERSHIP_OPTIONS,
+      onChange: (value) => onOwnershipFilterChange(value as GlazesOwnershipFilter),
+    },
+    {
+      kind: "choice",
+      id: "brand",
+      label: "Brand",
+      value: brandFilter,
+      neutral: "all",
+      initial: GLAZE_FILTER_DEFAULTS.brand,
+      options: BRAND_OPTIONS.map((option) => ({ ...option, short: option.value === "all" ? "All" : option.label })),
+      onChange: (value) => onBrandFilterChange(value as GlazesBrandFilter),
+    },
+    ...(user
+      ? [
+          {
+            kind: "toggle" as const,
+            id: "favorites",
+            label: "Favorites",
+            icon: <FavoriteIcon aria-hidden="true" size={16} />,
+            on: showFavoritesOnly,
+            onChange: onShowFavoritesOnlyChange,
+          },
+        ]
+      : []),
+  ];
 
   return (
-    <div className="bg-clay-100 dark:bg-earth-800 border-b border-clay-300 dark:border-earth-600">
-      <div
-        className="max-w-7xl mx-auto py-4"
-        style={{
-          paddingLeft: "max(1rem, env(safe-area-inset-left))",
-          paddingRight: "max(1rem, env(safe-area-inset-right))",
-        }}
-      >
-        {/* Search - always full width on its own row */}
-        <div className="mb-3">
-          <SearchInput
-            placeholder="Search glazes..."
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            className="bg-clay-50 dark:bg-earth-700"
-          />
-        </div>
-
-        {/* Filter and brand buttons */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Ownership filter - segmented button group */}
-          <div className="inline-flex rounded-lg border border-clay-300 dark:border-earth-500 overflow-hidden">
-            {OWNERSHIP_OPTIONS.map(({ value, label }) => (
-              <button
-                key={value}
-                onClick={() => onOwnershipFilterChange(value)}
-                className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                  ownershipFilter === value
-                    ? "bg-sage-200 text-sage-800 dark:bg-sage-800 dark:text-sage-200"
-                    : "bg-clay-50 text-clay-700 dark:bg-earth-700 dark:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-600"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Favorites toggle \u2014 only meaningful for signed-in users. */}
-          {user && (
-          <button
-            onClick={() => onShowFavoritesOnlyChange(!showFavoritesOnly)}
-            className={`px-2.5 py-1.5 rounded-lg text-sm font-medium transition-colors inline-flex items-center gap-1.5 border ${
-              showFavoritesOnly
-                ? "bg-terracotta-100 text-terracotta-700 border-terracotta-400 dark:bg-terracotta-900 dark:text-terracotta-300 dark:border-terracotta-600"
-                : "bg-clay-50 text-clay-600 border-clay-300 dark:bg-earth-700 dark:text-clay-400 dark:border-earth-500 hover:bg-clay-100 hover:border-clay-400 dark:hover:bg-earth-600"
-            }`}
-          >
-            <Heart filled={showFavoritesOnly} />
-            Favorites
-          </button>
-          )}
-
-          {/* Divider — hidden on mobile so the row can wrap cleanly
-              without leaving a stray vertical line between sub-rows. */}
-          <div className="hidden sm:block h-5 w-px bg-clay-300 dark:bg-earth-600" />
-
-          {/* Brand filter - segmented button group */}
-          <div className="inline-flex rounded-lg border border-clay-300 dark:border-earth-500 overflow-hidden">
-            {BRAND_OPTIONS.map(({ value, label }) => (
-              <button
-                key={value}
-                onClick={() => onBrandFilterChange(value)}
-                className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                  brandFilter === value
-                    ? "bg-sage-200 text-sage-800 dark:bg-sage-800 dark:text-sage-200"
-                    : "bg-clay-50 text-clay-700 dark:bg-earth-700 dark:text-clay-300 hover:bg-clay-100 dark:hover:bg-earth-600"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Sort options and result count */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mt-4 gap-2">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="text-sm text-clay-500 dark:text-earth-400">
-              Sort:
-            </span>
-            {SORT_OPTIONS.map(({ key, label }) => (
-              <button
-                key={key}
-                onClick={() => handleSort(key)}
-                className={`text-sm font-medium transition-colors px-1.5 py-0.5 rounded ${
-                  sortBy === key
-                    ? "text-terracotta-600 dark:text-terracotta-400"
-                    : "text-clay-600 dark:text-clay-400 hover:text-clay-800 hover:bg-clay-100 active:bg-clay-200 dark:hover:text-clay-300 dark:hover:bg-earth-700 dark:active:bg-earth-600"
-                }`}
-              >
-                {label}
-                {sortBy === key && (
-                  <span className="ml-1">{sortAsc ? "↑" : "↓"}</span>
-                )}
-              </button>
-            ))}
-          </div>
-          <div className="text-sm text-clay-600 dark:text-clay-400 text-right">
-            <span className="font-semibold text-clay-800 dark:text-clay-200">
-              {resultCount}
-            </span>{" "}
-            of {totalCount} glazes
-          </div>
-        </div>
-      </div>
-    </div>
+    <CatalogToolbar
+      label="Filter glazes"
+      noun={["glaze", "glazes"]}
+      search={{ value: search, onChange: onSearchChange, label: "Search glazes" }}
+      sort={{
+        label: "Sort glazes",
+        value: glazeSortValue(sortBy, sortAsc),
+        options: GLAZE_SORT_OPTIONS.map((option) => ({
+          ...option,
+          icon: option.asc ? (
+            <SortAscendingIcon aria-hidden="true" size={16} />
+          ) : (
+            <SortDescendingIcon aria-hidden="true" size={16} />
+          ),
+        })),
+        onChange: (value) => {
+          const next = parseGlazeSort(value);
+          onSortByChange(next.sortBy);
+          onSortAscChange(next.sortAsc);
+        },
+      }}
+      facets={facets}
+      resultCount={resultCount}
+      totalCount={totalCount}
+      onReset={onReset}
+      phoneAction={phoneAction}
+    >
+      {children}
+    </CatalogToolbar>
   );
 }

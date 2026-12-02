@@ -35,7 +35,7 @@ const measure = (el: HTMLElement): Rect => {
   return { top: r.top, left: r.left, width: r.width, height: r.height };
 };
 
-const prefersReducedMotion = () =>
+export const prefersReducedMotion = () =>
   typeof window !== 'undefined' &&
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -112,6 +112,11 @@ function flipEasing(x: number): number {
  * instantly (no hold/freeze), tracks the card's real position, and lands exactly
  * on it with no end snap — and the radius never scales, so corners always match.
  */
+const cornerOf = (element: Element | undefined) => {
+  const radius = element ? getComputedStyle(element).borderRadius : '';
+  return radius && radius !== '0px' ? radius : '11px';
+};
+
 function playReverseOverlay(id: string, from: Rect, fallbackTo: Rect, src: string) {
   if (!src || from.width < 1) return;
   const clone = document.createElement('img');
@@ -125,9 +130,10 @@ function playReverseOverlay(id: string, from: Rect, fallbackTo: Rect, src: strin
     width: `${from.width}px`,
     height: `${from.height}px`,
     objectFit: 'cover',
-    // Matches the card image's visible corner (rounded-xl 12px minus the 2px border).
-    borderRadius: '10px',
-    // Below the fixed Navigation bar (z-50) but above page content.
+    // Copies the destination photo's own corners (the design system's card
+    // shape), so the clone lands without a corner snap.
+    borderRadius: cornerOf(mounted.get(id)),
+    // Above page content, below dialogs and the top bar's popovers.
     zIndex: '40',
     pointerEvents: 'none',
     willChange: 'top, left, width, height',

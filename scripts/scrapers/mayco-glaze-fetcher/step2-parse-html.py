@@ -23,6 +23,15 @@ CATEGORY_PAGES = {
     'fundamentals-underglaze': ('Fundamentals Underglaze', 'UG', ['06', '05', '04', '5', '6', '10']),
 }
 
+def clean_caption(text):
+    """Photo captions arrive with markup ("Speckled Brown, <br> cone 6
+    oxidation"); keep plain text with single spaces."""
+    text = re.sub(r'\s*,?\s*<br\s*/?>\s*', ', ', text, flags=re.I)
+    text = re.sub(r'<[^>]*>', '', text)
+    text = re.sub(r'\s+', ' ', text)
+    text = re.sub(r'\s+([,.;:])', r'\1', text)
+    return text.strip().strip(',').strip()
+
 def extract_tags(text):
     """Extract rich tags from description text using word boundary matching"""
     import re
@@ -480,8 +489,8 @@ def main():
                 'type': img.get('type', 'unknown'),
                 'isPrimary': i == primary_idx,
             }
-            if 'alt' in img:
-                img_entry['alt'] = img['alt']
+            if img.get('alt'):
+                img_entry['alt'] = clean_caption(img['alt'])
             images.append(img_entry)
         
         # Fallback if no images found

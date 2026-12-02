@@ -4,8 +4,26 @@
  * Works for viewing your own profile or other users
  */
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
+import {
+  Button,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  Avatar,
+  DialogSurface,
+  EmptyState,
+  PageHeader,
+  Panel,
+  Status,
+  Tag,
+  TextField,
+  type StatusTone,
+  useLoadingGate,
+  formatDate,
+} from "@tatious/ui";
+import { AddIcon, ImageIcon, PiecesIcon } from "@tatious/icons";
 import { useAuth } from "../hooks/useAuth";
 import {
   useCombinations,
@@ -21,26 +39,63 @@ import {
 } from "../api/collectionsApi";
 import { getProfile } from "../api/profileApi";
 import { getPrimaryImage, getCombinationImage, prefixCdnUrl } from "../utils/glazeUtils";
-import { STAGE_BADGE_COLORS } from "../lib/pieceStages";
-import { Spinner } from "../components/Spinner";
-import { Modal } from "../components/Modal";
+import { STAGE_LABELS } from "../lib/pieceStages";
 import { PageLayout } from "../components/PageLayout";
-import { EmptyState } from "../components/EmptyState";
-import { Input } from "../components/Input";
-import { UserAvatar } from "../components/UserAvatar";
-import {
-  Camera,
-  ChevronRight,
-  Heart,
-  Image,
-  Palette,
-  Plus,
-} from "../components/Icons";
 import type {
   Collection,
+  PieceStage,
   PotteryPiece,
 } from "../types/models";
 import type { Profile } from "../types/firestore";
+import { PageSkeleton } from "../components/PageSkeleton";
+
+const STAGE_TONE: Record<PieceStage, StatusTone> = {
+  greenware: "neutral",
+  bisqueware: "info",
+  fired: "ok",
+};
+
+const plural = (count: number, one: string, many = `${one}s`) =>
+  `${count} ${count === 1 ? one : many}`;
+
+const BUTTON_SM = "ds-button ds-button--secondary ds-button--sm";
+
+function MediaCard({
+  to,
+  state,
+  image,
+  title,
+  meta,
+  placeholder,
+  children,
+}: {
+  to: string;
+  state?: unknown;
+  image?: string | null;
+  title: ReactNode;
+  meta?: ReactNode;
+  placeholder?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <li>
+      <Link to={to} state={state} className="ds-card account-card">
+        <div className="ds-card__media account-card__media">
+          {image ? (
+            <img src={image} alt="" loading="lazy" />
+          ) : (
+            <span className="account-card__empty">
+              {placeholder ?? <ImageIcon aria-hidden="true" />}
+            </span>
+          )}
+        </div>
+        <span className="ds-card__title account-card__title">{title}</span>
+        {meta ? <span className="ds-card__meta">{meta}</span> : null}
+        {children}
+      </Link>
+    </li>
+  );
+}
 
 export function UserProfilePage() {
   const { userId } = useParams<{ userId: string }>();
@@ -104,6 +159,11 @@ export function UserProfilePage() {
   useEffect(() => {
     loadPieces();
   }, [loadPieces]);
+
+  const closeNewCollection = () => {
+    setShowNewCollectionModal(false);
+    setNewCollectionName("");
+  };
 
   const handleCreateCollection = async () => {
     if (!newCollectionName.trim() || isCreating) return;
@@ -173,472 +233,248 @@ export function UserProfilePage() {
     return images;
   };
 
-  if (isLoading || uploadsLoading) {
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(isLoading || uploadsLoading);
+  if (pageGate.holding || isLoading || uploadsLoading) {
     return (
-      <PageLayout maxWidth="4xl" padY="12">
-        <Spinner />
-      </PageLayout>
+      <PageSkeleton maxWidth="7xl" label="Loading profile" variant="cards" />
     );
   }
 
-  return (
-    <PageLayout maxWidth="4xl" padY="12" className="flex flex-col gap-4">
-      {/* Profile Header */}
-      <div className="bg-white dark:bg-earth-800 rounded-xl p-6 shadow-sm border-2 border-clay-200 dark:border-earth-600">
-        <div className="flex items-center gap-4">
-          {/* Avatar. `shrink-0` is load-bearing here — without it the
-              gradient swatch collapses into an oval as soon as the name +
-              stats column grows past the row's flex budget. */}
-          <UserAvatar
-            name={displayName}
-            photoDataUrl={displayedProfile?.photo_data_url}
-            className="w-16 h-16 text-2xl"
-          />
-          <div>
-            <h1 className="text-2xl font-bold text-clay-800 dark:text-clay-200">
-              {displayName}
-            </h1>
-            <p className="text-clay-500 dark:text-clay-400 text-sm">
-              {isOwnProfile && (
-                <><span className="whitespace-nowrap">{pieces.filter(p => !p.isArchived).length} {pieces.filter(p => !p.isArchived).length === 1 ? "piece" : "pieces"}</span>{" • "}</>
-              )}
-              <span className="whitespace-nowrap">{savedCollections.length} {savedCollections.length === 1 ? "collection" : "collections"}</span>
-              {" • "}
-              <span className="whitespace-nowrap">{totalEntries} {totalEntries === 1 ? "upload" : "uploads"}</span>
-              {isOwnProfile && (
-                <>{" • "}<span className="whitespace-nowrap">{totalFavorites} {totalFavorites === 1 ? "favorite" : "favorites"}</span></>
-              )}
-            </p>
-          </div>
-        </div>
+  const activePieces = pieces.filter((p) => !p.isArchived);
+  const stats = [
+    ...(isOwnProfile ? [plural(activePieces.length, "piece")] : []),
+    plural(savedCollections.length, "collection"),
+    plural(totalEntries, "result"),
+    ...(isOwnProfile ? [plural(totalFavorites, "favorite")] : []),
+  ];
 
-        {isOwnProfile && (
-          <div className="mt-4 pt-4 border-t border-clay-200 dark:border-earth-600">
-            <Link
-              to="/settings"
-              className="text-sm text-terracotta-600 dark:text-terracotta-400 hover:underline font-medium"
-            >
-              Profile Settings →
-            </Link>
-          </div>
-        )}
+  return (
+    <PageLayout maxWidth="7xl" className={pageGate.settle ? "gl-page-arrive" : undefined}>
+      <div className="account-profile-head">
+        <Avatar
+          name={displayName}
+          src={displayedProfile?.photo_data_url ?? undefined}
+          size="lg"
+          tone={isOwnProfile ? "self" : "quiet"}
+        />
+        <PageHeader
+          eyebrow={isOwnProfile ? "Your profile" : "Profile"}
+          title={displayName}
+          description={<span className="ds-figures">{stats.join(" · ")}</span>}
+          actions={
+            isOwnProfile ? (
+              <Link to="/settings" className="ds-button ds-button--secondary ds-button--md">
+                Account settings
+              </Link>
+            ) : undefined
+          }
+        />
       </div>
 
       {/* Pottery Pieces Section (own profile only) */}
       {isOwnProfile && (
-        <div className="bg-white dark:bg-earth-800 rounded-xl p-6 shadow-sm border-2 border-clay-200 dark:border-earth-600">
-          <div className="flex items-center justify-between mb-6 gap-3">
-            <Link
-              to="/pieces"
-              className="text-xl font-bold text-clay-800 dark:text-clay-200 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors flex items-center gap-2 min-w-0"
-            >
-              <Camera
-                className="w-5 h-5 text-terracotta-500 dark:text-terracotta-400 shrink-0"
-                aria-hidden
-              />
-              <span className="truncate">Pieces</span>
-              <ChevronRight />
-            </Link>
-            {/* Compact header action — the empty state used to own a big CTA
-                button, but it duplicated the header chrome. A small + icon
-                in the corner is enough since the section's title already
-                tells the user what kind of thing they're creating. */}
-            <Link
-              to="/pieces"
-              state={{ openNewPieceModal: true }}
-              aria-label="New piece"
-              title="New piece"
-              className="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 text-white transition-colors"
-            >
-              <Plus />
-            </Link>
-          </div>
-          {pieces.filter(p => !p.isArchived).length === 0 ? (
+        <Panel
+          title="Pieces"
+          actions={
+            <>
+              <Link to="/pieces" className={BUTTON_SM}>
+                View all
+              </Link>
+              <Link
+                to="/pieces"
+                state={{ openNewPieceModal: true }}
+                className={BUTTON_SM}
+                aria-label="New piece"
+                title="New piece"
+              >
+                <AddIcon aria-hidden="true" />
+                New
+              </Link>
+            </>
+          }
+        >
+          {activePieces.length === 0 ? (
             <EmptyState
-              variant="bare"
-              pad="compact"
-              icon={<Camera size="2xl" strokeWidth={1.5} />}
               title="No pieces yet"
+              description="Track a pot from greenware to the final firing."
             />
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {pieces.filter(p => !p.isArchived).slice(0, 6).map((piece) => {
+            <ul className="ds-cards account-cards">
+              {activePieces.slice(0, 6).map((piece) => {
                 const latestPhoto = piece.stageRecords
                   .flatMap((s) => s.photos)
                   .slice(-1)[0];
-
                 return (
-                  <Link
+                  <MediaCard
                     key={piece.id}
                     to={`/pieces/${piece.id}`}
-                    className="group block rounded-xl border border-clay-200 dark:border-earth-600 hover:border-terracotta-300 dark:hover:border-terracotta-600 overflow-hidden transition-colors"
+                    image={latestPhoto}
+                    placeholder={<PiecesIcon aria-hidden="true" />}
+                    title={piece.name}
                   >
-                    <div className="aspect-square bg-clay-100 dark:bg-earth-700">
-                      {latestPhoto ? (
-                        <img src={latestPhoto} alt={piece.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-clay-300 dark:text-earth-600">
-                          <Camera size="2xl" strokeWidth={1.5} />
-                        </div>
-                      )}
-                    </div>
-                    <div className="p-2">
-                      <p className="text-sm font-medium text-clay-800 dark:text-clay-200 truncate group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400">
-                        {piece.name}
-                      </p>
-                      <span className={`inline-block text-xs px-1.5 py-0.5 rounded-full font-medium mt-1 ${STAGE_BADGE_COLORS[piece.currentStage]}`}>
-                        {piece.currentStage}
-                      </span>
-                    </div>
-                  </Link>
+                    <Status tone={STAGE_TONE[piece.currentStage]}>
+                      {STAGE_LABELS[piece.currentStage]}
+                    </Status>
+                  </MediaCard>
                 );
               })}
-            </div>
+            </ul>
           )}
-        </div>
+        </Panel>
       )}
 
       {/* Saved Collections Section */}
-      <div className="bg-white dark:bg-earth-800 rounded-xl p-6 shadow-sm border-2 border-clay-200 dark:border-earth-600">
-        <div className="flex items-center justify-between mb-6 gap-3">
-          {isOwnProfile ? (
-            <Link
-              to="/collections"
-              className="text-xl font-bold text-clay-800 dark:text-clay-200 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors flex items-center gap-2 min-w-0"
-            >
-              <Palette
-                className="w-5 h-5 text-terracotta-500 dark:text-terracotta-400 shrink-0"
-                aria-hidden
-              />
-              <span className="truncate">Collections</span>
-              <ChevronRight />
-            </Link>
-          ) : (
-            <h2 className="text-xl font-bold text-clay-800 dark:text-clay-200 flex items-center gap-2">
-              <Palette
-                className="w-5 h-5 text-terracotta-500 dark:text-terracotta-400 shrink-0"
-                aria-hidden
-              />
-              Collections
-            </h2>
-          )}
-          {/* Compact header action (own profile only). Mirrors the Pieces
-              header so the two cards feel like siblings. */}
-          {isOwnProfile && (
-            <button
-              onClick={() => setShowNewCollectionModal(true)}
-              aria-label="New collection"
-              title="New collection"
-              className="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 text-white transition-colors"
-            >
-              <Plus />
-            </button>
-          )}
-        </div>
-
+      <Panel
+        title="Collections"
+        actions={
+          isOwnProfile ? (
+            <>
+              <Link to="/collections" className={BUTTON_SM}>
+                View all
+              </Link>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowNewCollectionModal(true)}
+                aria-label="New collection"
+                title="New collection"
+              >
+                <AddIcon aria-hidden="true" />
+                New
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
         {savedCollections.length === 0 ? (
           <EmptyState
-            variant="bare"
-            pad="compact"
-            icon={<Palette size="2xl" strokeWidth={1.5} />}
             title={isOwnProfile ? "No saved collections yet" : "No collections yet"}
           />
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <ul className="ds-cards account-cards account-cards--wide">
             {savedCollections.map((collection) => {
               const images = getCollectionImages(collection);
               return (
-                <Link
-                  key={collection.id}
-                  to={`/collections/${collection.id}`}
-                  className="group block p-4 rounded-xl border border-clay-200 dark:border-earth-600 hover:border-terracotta-300 dark:hover:border-terracotta-600 transition-colors"
-                >
-                  {/* Image preview grid */}
-                  <div className="grid grid-cols-4 gap-1 mb-3">
-                    {[0, 1, 2, 3].map((i) => (
-                      <div
-                        key={i}
-                        className="aspect-square rounded bg-clay-100 dark:bg-earth-700 overflow-hidden"
-                      >
-                        {images[i] && (
-                          <img
-                            src={images[i]}
-                            alt=""
-                            className="w-full h-full object-cover"
-                          />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  <h3 className="font-medium text-clay-800 dark:text-clay-200 group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400 truncate">
-                    {collection.name}
-                  </h3>
-                  <p className="text-xs text-clay-500 dark:text-clay-400">
-                    {collection.likes.length} item
-                    {collection.likes.length !== 1 ? "s" : ""} •{" "}
-                    {new Date(collection.updatedAt).toLocaleDateString()}
-                  </p>
-                </Link>
+                <li key={collection.id}>
+                  <Link
+                    to={`/collections/${collection.id}`}
+                    className="ds-card account-card"
+                  >
+                    <div className="ds-card__media account-mosaic">
+                      {[0, 1, 2, 3].map((i) => (
+                        <span key={i} className="account-mosaic__cell">
+                          {images[i] && <img src={images[i]} alt="" loading="lazy" />}
+                        </span>
+                      ))}
+                    </div>
+                    <span className="ds-card__title account-card__title">
+                      {collection.name}
+                    </span>
+                    <span className="ds-card__meta">
+                      {plural(collection.likes.length, "item")} ·{" "}
+                      {formatDate(collection.updatedAt)}
+                    </span>
+                  </Link>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
-      </div>
+      </Panel>
 
-      {/* Uploads Section */}
-      <div className="bg-white dark:bg-earth-800 rounded-xl p-6 shadow-sm border-2 border-clay-200 dark:border-earth-600">
-        <div className="flex items-center justify-between mb-6 gap-3">
-          {isOwnProfile ? (
-            <Link
-              to="/uploads"
-              className="text-xl font-bold text-clay-800 dark:text-clay-200 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors flex items-center gap-2 min-w-0"
-            >
-              <Image
-                className="w-5 h-5 text-terracotta-500 dark:text-terracotta-400 shrink-0"
-                aria-hidden
-              />
-              <span className="truncate">Uploads</span>
-              <ChevronRight />
-            </Link>
-          ) : (
-            <h2 className="text-xl font-bold text-clay-800 dark:text-clay-200 flex items-center gap-2">
-              <Image
-                className="w-5 h-5 text-terracotta-500 dark:text-terracotta-400 shrink-0"
-                aria-hidden
-              />
-              Uploads
-            </h2>
-          )}
-          {/* Compact header action (own profile only). Mirrors Pieces /
-              Collections so the three section cards feel like siblings. */}
-          {isOwnProfile && (
-            <Link
-              to="/upload"
-              aria-label="New upload"
-              title="New upload"
-              className="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 text-white transition-colors"
-            >
-              <Plus />
-            </Link>
-          )}
-        </div>
-
+      {/* Results section */}
+      <Panel
+        title="Results"
+        actions={
+          isOwnProfile ? (
+            <>
+              <Link to="/my/uploads" className={BUTTON_SM}>
+                View all
+              </Link>
+              <Link
+                to="/upload"
+                className={BUTTON_SM}
+              >
+                <AddIcon aria-hidden="true" />
+                Share a result
+              </Link>
+            </>
+          ) : undefined
+        }
+      >
         {uploadCards.length === 0 ? (
           <EmptyState
-            variant="bare"
-            pad="compact"
-            icon={<Image size="2xl" strokeWidth={1.5} />}
             title={
               isOwnProfile
-                ? "No uploads yet"
-                : "This user hasn't uploaded any results yet."
+                ? "No results yet"
+                : `${displayName} hasn't shared any results yet`
             }
           />
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+          <ul className="ds-cards account-cards">
             {uploadCards.map((card) => (
-              <Link
+              <MediaCard
                 key={card.entryId}
                 to={card.linkTo}
-                className="group block"
+                image={card.imageUrl ? prefixCdnUrl(card.imageUrl) : null}
+                title={card.displayName}
+                meta={card.meta}
               >
-                <div className="aspect-square rounded-lg overflow-hidden bg-clay-100 dark:bg-earth-700 mb-2 relative">
-                  {card.imageUrl ? (
-                    <img
-                      src={prefixCdnUrl(card.imageUrl)}
-                      alt={card.displayName}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-clay-400 dark:text-earth-500">
-                      <Image size="2xl" />
-                    </div>
-                  )}
-                  {card.isSingleGlaze && (
-                    <span className="absolute top-1 left-1 text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-clay-900/70 text-white">
-                      Single
-                    </span>
-                  )}
-                </div>
-                <p className="text-sm text-clay-700 dark:text-clay-300 font-medium group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400 line-clamp-2">
-                  {card.displayName}
-                </p>
-                <p className="text-xs text-clay-500 dark:text-clay-400">
-                  {card.meta}
-                </p>
-              </Link>
+                {card.isSingleGlaze && <Tag>Single</Tag>}
+              </MediaCard>
             ))}
-          </div>
+          </ul>
         )}
-      </div>
+      </Panel>
 
-      {/* Favorites Section (own profile only — private to the user). */}
-      {isOwnProfile && (
-        <div className="bg-white dark:bg-earth-800 rounded-xl p-6 shadow-sm border-2 border-clay-200 dark:border-earth-600">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-bold text-clay-800 dark:text-clay-200 flex items-center gap-2">
-              <Heart
-                className="w-5 h-5 text-terracotta-500 dark:text-terracotta-400"
-                filled
-                aria-hidden
-              />
-              Favorites
-            </h2>
-            {totalFavorites > 0 && (
-              <span className="text-sm text-clay-500 dark:text-clay-400">
-                {totalFavorites} item{totalFavorites === 1 ? "" : "s"}
-              </span>
-            )}
-          </div>
-
-          {totalFavorites === 0 ? (
-            <EmptyState
-              variant="bare"
-              pad="compact"
-              icon={<Heart size="2xl" strokeWidth={1.5} aria-hidden />}
-              title="No favorites yet"
-              description="Tap the heart on any glaze or combo to save it here."
-              action={
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <Link
-                    to="/glazes"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-clay-300 dark:border-earth-600 text-sm font-medium text-clay-700 dark:text-clay-300 hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-                  >
-                    Browse glazes
-                  </Link>
-                  <Link
-                    to="/combinations"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-clay-300 dark:border-earth-600 text-sm font-medium text-clay-700 dark:text-clay-300 hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-                  >
-                    Browse combos
-                  </Link>
-                </div>
-              }
-            />
-          ) : (
-            <div className="space-y-6">
-              {favoritedCombinations.length > 0 && (
-                <div>
-                  <h3 className="text-sm font-semibold text-clay-600 dark:text-clay-400 uppercase tracking-wide mb-3">
-                    Combinations ({favoritedCombinations.length})
-                  </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                    {favoritedCombinations.map((combo) => {
-                      const img = getCombinationImage(combo);
-                      const displayName =
-                        combo.displayName ||
-                        `${combo.topGlaze.displayName} over ${combo.bottomGlaze.displayName}`;
-                      return (
-                        <Link
-                          key={combo.id}
-                          to={`/combination/${combo.id}`}
-                          className="group block"
-                        >
-                          <div className="aspect-square rounded-lg overflow-hidden bg-clay-100 dark:bg-earth-700 mb-2">
-                            {img ? (
-                              <img
-                                src={prefixCdnUrl(img) || img}
-                                alt={displayName}
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-clay-400 dark:text-earth-500 text-xs">
-                                No photo
-                              </div>
-                            )}
-                          </div>
-                          <p className="text-sm text-clay-700 dark:text-clay-300 font-medium group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400 line-clamp-2">
-                            {displayName}
-                          </p>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {favoritedGlazes.length > 0 && (
-                <div>
-                  <h3 className="text-sm font-semibold text-clay-600 dark:text-clay-400 uppercase tracking-wide mb-3">
-                    Glazes ({favoritedGlazes.length})
-                  </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                    {favoritedGlazes.map((glaze) => {
-                      const img = getPrimaryImage(glaze);
-                      return (
-                        <Link
-                          key={glaze.id}
-                          to={`/glaze/${glaze.id}`}
-                          className="group block"
-                        >
-                          <div className="aspect-square rounded-lg overflow-hidden bg-clay-100 dark:bg-earth-700 mb-2">
-                            {img ? (
-                              <img
-                                src={img}
-                                alt={glaze.displayName}
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-clay-400 dark:text-earth-500 text-xs">
-                                No photo
-                              </div>
-                            )}
-                          </div>
-                          <p className="text-sm text-clay-700 dark:text-clay-300 font-medium group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400 line-clamp-2">
-                            {glaze.displayName}
-                          </p>
-                          <p className="text-xs text-clay-500 dark:text-clay-400">
-                            {glaze.brand}
-                          </p>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* New Collection Modal */}
-      <Modal
-        isOpen={showNewCollectionModal}
-        onClose={() => {
-          setShowNewCollectionModal(false);
-          setNewCollectionName("");
-        }}
-        title="New Collection"
-        footer={
-          <>
-            <button
-              onClick={() => {
-                setShowNewCollectionModal(false);
-                setNewCollectionName("");
-              }}
-              className="px-4 py-2 text-sm font-medium text-clay-600 dark:text-clay-400 hover:text-clay-800 dark:hover:text-clay-200"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleCreateCollection}
-              disabled={!newCollectionName.trim() || isCreating}
-              className="px-4 py-2 text-sm font-medium bg-terracotta-500 text-white rounded-lg hover:bg-terracotta-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isCreating ? "Creating..." : "Create"}
-            </button>
-          </>
-        }
+      {/* New Collection dialog */}
+      <DialogSurface
+        open={showNewCollectionModal}
+        onClose={closeNewCollection}
+        busy={isCreating}
+        tier="form"
+        ariaLabelledBy="new-collection-title"
       >
-        <Input
-          tone="terracotta"
-          placeholder="Collection name"
-          value={newCollectionName}
-          onChange={(e) => setNewCollectionName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleCreateCollection()}
-          autoFocus
+        <DialogHeader
+          title="New collection"
+          titleId="new-collection-title"
+          onClose={closeNewCollection}
         />
-      </Modal>
+        <DialogBody>
+          <form
+            id="new-collection-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleCreateCollection();
+            }}
+          >
+            <TextField
+              id="new-collection-name"
+              label="Collection name"
+              value={newCollectionName}
+              onChange={(e) => setNewCollectionName(e.target.value)}
+              autoFocus
+              required
+            />
+          </form>
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="dismiss" disabled={isCreating} onClick={closeNewCollection}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form="new-collection-form"
+            loading={isCreating}
+            loadingLabel="Creating…"
+            disabled={!newCollectionName.trim()}
+          >
+            Create
+          </Button>
+        </DialogFooter>
+      </DialogSurface>
     </PageLayout>
   );
 }

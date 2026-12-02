@@ -86,3 +86,6 @@ export function getCombinationImage(
 export function getImageUrl(image: GlazeImage): string {
   return prefixCdnUrl(image.localPath || image.originalUrl) || "";
 }
+
+
+export { cleanCaption, splitSeries } from "./glazeText";

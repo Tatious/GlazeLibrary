@@ -1,0 +1,482 @@
+/* glazes: app-specific layout and visuals on @tatious/ui tokens (var(--ds-*)). */
+
+/* ---------- Filter toolbar (Glazes, Shop, a glaze's combinations) ---------- */
+/* One shrinkable column: a strip that doesn't fit scrolls inside its row
+ * (the segmented control's own edge fades) instead of widening the page. */
+.glaze-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ds-space-4);
+}
+
+.glaze-toolbar__row > * { min-width: 0; max-width: 100%; }
+
+.glaze-toolbar__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3) var(--ds-space-4);
+}
+
+.glaze-toolbar__row--split { justify-content: space-between; }
+
+/* Shop's sort picker shows the current order; no "Sort" label. */
+.glaze-toolbar__sort { width: 11rem; }
+
+.glaze-toolbar__count {
+  margin: 0;
+  margin-left: auto;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.glaze-toolbar__count strong { color: var(--ds-ink); font-weight: var(--ds-weight-bold); }
+
+/* Phones: each choice strip gets the full row. */
+@media (max-width: 44.9375em) {
+  .glaze-toolbar__row > .ds-segmented { flex: 1 1 100%; }
+}
+
+/* ---------- Virtualized catalog grid ---------- */
+.glaze-grid { position: relative; width: 100%; }
+
+.glaze-grid__row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.glaze-grid__cards { display: grid; }
+
+/* Series heading: the section role, with its glaze count as a quiet caption. */
+.glaze-series {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--ds-space-3);
+  padding-top: var(--ds-space-6);
+  padding-bottom: var(--ds-space-1);
+  border-bottom: var(--ds-stroke) solid var(--ds-outline);
+}
+
+.glaze-series--first { padding-top: 0; }
+
+/* The manufacturer code prints as a quiet prefix before the series name. */
+.glaze-series__code {
+  margin-right: var(--ds-space-3);
+  color: var(--ds-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.glaze-series__title {
+  margin: 0;
+  min-width: 0;
+  color: var(--ds-ink);
+  font-size: var(--ds-type-section);
+  line-height: var(--ds-type-section-line);
+  font-weight: var(--ds-weight-bold);
+  letter-spacing: -0.008em;
+}
+
+.glaze-series__count {
+  flex: none;
+  margin-left: auto;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 44.9375em) {
+  .glaze-series__title { font-size: var(--ds-type-panel); line-height: var(--ds-type-panel-line); }
+}
+
+/* ---------- Glaze card (a DS ticket led by the photo) ---------- */
+.glaze-card {
+  gap: var(--ds-space-1);
+  height: 100%;
+  padding: calc(var(--ds-space-3) + 1px);
+}
+
+/* The title link stretches over the whole ticket; the foot's buttons sit above it. */
+.glaze-card__link {
+  display: grid;
+  gap: var(--ds-space-3);
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.glaze-card__link::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.glaze-card__link:focus-visible { outline: none; }
+
+/* The photo bleeds to the ticket's top edge (ds-card__media--bleed, matched to
+ * the ticket's padding); the selection check stays on its corner. */
+.glaze-card__media {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  margin-bottom: var(--ds-space-1);
+}
+
+.glaze-card .glaze-card__media.ds-card__media--bleed {
+  margin: calc(-1 * (var(--ds-space-3) + 1px)) calc(-1 * (var(--ds-space-3) + 1px)) var(--ds-space-1);
+}
+
+.glaze-card__media > img { object-fit: cover; }
+
+.glaze-card__placeholder {
+  color: var(--ds-ink-faint);
+  font-size: var(--ds-type-display);
+  line-height: var(--ds-type-display-line);
+  font-weight: var(--ds-weight-bold);
+}
+
+/* Names wrap to two lines, then clamp; both lines are always reserved so the
+ * code and brand line below sits at one height on every card. */
+.glaze-card__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-height: 2lh;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.glaze-card__meta { margin: 0; }
+
+.glaze-card__foot {
+  position: relative;
+  z-index: 1;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-height: var(--ds-control-sm);
+  padding-top: var(--ds-space-1);
+  pointer-events: none;
+}
+
+/* Only the buttons take the pointer: the count and status pass through to the link, so pressing them opens (and lands) the card. */
+.glaze-card__foot > .glaze-card__buttons { pointer-events: auto; }
+.glaze-card__foot > .ds-card__meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glaze-card__buttons { display: inline-flex; flex: none; gap: var(--ds-space-1); margin-right: calc(-1 * var(--ds-space-1)); }
+
+/* Select mode: the shared select mark (.gl-select-mark, cards.css) on the photo's corner. */
+.glaze-card--selectable { touch-action: manipulation; }
+.glaze-card--selectable .glaze-card__link::after { content: none; }
+
+/* ---------- Glaze detail ---------- */
+.glaze-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ds-space-6);
+  align-items: start;
+}
+
+@media (min-width: 45em) {
+  /* The window less the top bar and the page title above the hero (~12.5rem). */
+  .glaze-detail { --gl-hero-cap: max(18rem, calc(100dvh - var(--ds-topbar-height, 4.5rem) - 12.5rem)); }
+  .glaze-detail { grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: var(--ds-space-8); }
+  .glaze-detail__gallery { position: sticky; top: var(--ds-space-6); }
+}
+
+.glaze-detail__gallery { display: grid; gap: var(--ds-space-3); min-width: 0; }
+.glaze-detail__info { display: grid; gap: var(--ds-space-6); min-width: 0; }
+
+/* The hero photo: a framed window (the stage shape), un-tinted. Its tight
+   corner faces the panels across the gutter. Square, and on wider screens no
+   taller than the window below the top bar and the title, so the whole photo
+   shows without scrolling; any photo shape is contained on the paper. */
+.glaze-hero {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  width: min(100%, var(--gl-hero-cap, 100%));
+  overflow: hidden;
+  background: var(--ds-paper);
+  border: var(--ds-stroke) solid var(--ds-outline);
+  border-radius: var(--ds-radius-stage);
+  cursor: zoom-in;
+}
+
+.glaze-hero > img { width: 100%; height: 100%; display: block; object-fit: contain; }
+
+.glaze-hero__placeholder {
+  color: var(--ds-ink-faint);
+  font-size: 4rem;
+  line-height: 1;
+  font-weight: var(--ds-weight-bold);
+}
+
+.glaze-hero__expand { position: absolute; top: var(--ds-space-3); right: var(--ds-space-3); }
+
+/* Photo picker: square .gl-thumb thumbnails (cards.css). */
+.glaze-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4rem, 1fr));
+  gap: var(--ds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.glaze-thumbs--strip { grid-template-columns: repeat(auto-fill, 3.5rem); }
+
+.glaze-thumb { width: 100%; }
+
+.glaze-detail__caption {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.glaze-detail__description { margin: 0; max-width: 65ch; }
+
+.glaze-tags { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); margin: 0; padding: 0; list-style: none; }
+
+/* About: one readout panel. The description, then the facts, then the tags,
+ * each after the first set off by a hairline rule. */
+.gl-about__section {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding-top: var(--ds-space-4);
+  margin-top: var(--ds-space-4);
+  border-top: var(--ds-stroke-hair) solid var(--ds-line);
+}
+
+.gl-about__heading {
+  margin: 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.glaze-detail__links { display: grid; gap: var(--ds-space-3); }
+.glaze-detail__links .ds-button { justify-content: space-between; }
+
+/* Community results */
+.glaze-results-anchor { scroll-margin-top: var(--ds-space-6); }
+
+.glaze-result { display: grid; gap: var(--ds-space-5); }
+
+@media (min-width: 45em) {
+  .glaze-result { grid-template-columns: minmax(14rem, 20rem) minmax(0, 1fr); align-items: start; }
+}
+
+.glaze-result__media { display: grid; gap: var(--ds-space-2); min-width: 0; }
+
+.glaze-result__photo {
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-md);
+}
+
+.glaze-result__photo > img { width: 100%; height: 100%; display: block; object-fit: cover; }
+
+.glaze-result__info { display: grid; align-content: start; gap: var(--ds-space-4); min-width: 0; }
+
+.glaze-result__notes { display: grid; gap: var(--ds-space-1); margin: 0; padding-top: var(--ds-space-4); border-top: var(--ds-stroke-hair) solid var(--ds-line); }
+.glaze-result__notes strong { color: var(--ds-ink-muted); font-size: var(--ds-type-caption); line-height: var(--ds-type-caption-line); font-weight: var(--ds-weight-semibold); }
+
+/* A titled block of cards below the detail ("In combinations"). */
+.glaze-section { display: grid; gap: var(--ds-space-5); min-width: 0; }
+.glaze-section .glaze-series { padding-top: 0; }
+
+.glaze-combo-cards { margin: 0; padding: 0; list-style: none; }
+
+.gl-see-all-row { display: flex; justify-content: center; }
+
+@media (max-width: 44.9375em) {
+  .gl-see-all-row > .ds-button { flex: 1; justify-content: center; }
+}
+
+/* ---------- A glaze's combinations ---------- */
+.glaze-combos__header {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ds-space-5);
+  min-width: 0;
+}
+
+.glaze-combos__header > .ds-page-header { flex: 1 1 auto; min-width: 0; }
+
+.glaze-combos__swatch {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 6rem;
+  aspect-ratio: 1;
+  overflow: hidden;
+  color: var(--ds-ink-faint);
+  background: var(--ds-stage);
+  border: var(--ds-stroke) solid var(--ds-outline);
+  border-radius: var(--ds-radius-leaf-sm);
+  font-size: var(--ds-type-section);
+  font-weight: var(--ds-weight-bold);
+  text-decoration: none;
+  transition: translate var(--ds-duration-press) var(--ds-ease), box-shadow var(--ds-duration-press) var(--ds-ease);
+}
+
+.glaze-combos__swatch > img { width: 100%; height: 100%; display: block; object-fit: cover; }
+@media (hover: hover) {
+  .glaze-combos__swatch:hover { translate: -1px -1px; box-shadow: var(--ds-shadow-control-hover); }
+}
+.glaze-combos__swatch:focus-visible { outline: var(--ds-stroke) solid var(--ds-ink); outline-offset: 3px; }
+
+/* Phones keep the swatch a small square ticket at the header's top-right,
+ * beside the title (row-reverse keeps the swatch link first in tab order). */
+@media (max-width: 44.9375em) {
+  .glaze-combos__header { flex-direction: row-reverse; align-items: flex-start; gap: var(--ds-space-3); }
+  .glaze-combos__swatch { width: 4.5rem; margin-top: var(--ds-space-6); border-radius: var(--ds-radius-leaf-sm); }
+}
+
+/* ---------- Shop ---------- */
+.shop-stats .ds-facts dd {
+  font-size: var(--ds-type-measure);
+  line-height: var(--ds-type-measure-line);
+  font-weight: var(--ds-weight-bold);
+}
+
+/* A ranked ledger in a flush panel: rank, swatch, name and series, the
+ * figure that ranks it, then the preview chevron. */
+.shop-list { margin: 0; padding: 0; list-style: none; container-type: inline-size; }
+
+.shop-card { padding: var(--ds-space-3) var(--ds-space-5); border-top: var(--ds-stroke-hair) solid var(--ds-line); }
+.shop-card:first-child { border-top: 0; }
+
+.shop-card__head {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.5ch auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--ds-space-4);
+}
+
+.shop-card__rank {
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+  text-align: right;
+}
+
+.shop-card__thumb {
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  aspect-ratio: 1;
+  overflow: hidden;
+  color: var(--ds-ink-faint);
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-md);
+  font-weight: var(--ds-weight-bold);
+}
+
+.shop-card__thumb > img { width: 100%; height: 100%; display: block; object-fit: cover; }
+
+.shop-card__info { display: grid; min-width: 0; }
+.shop-card__title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.shop-card__meta { margin: 0; }
+
+/* The name links to the glaze and stretches over the row; the chevron sits above it. */
+.shop-card__link { color: inherit; text-decoration: none; }
+.shop-card__link::after { content: ''; position: absolute; inset: 0; }
+.shop-card__link:focus-visible { outline: none; }
+.shop-card:has(.shop-card__link:focus-visible) { outline: var(--ds-stroke) solid var(--ds-focus); outline-offset: -3px; }
+@media (hover: hover) {
+  .shop-card:has(.shop-card__head:hover) { background: var(--ds-field); cursor: pointer; }
+}
+
+.shop-card__unlocks { display: grid; justify-items: end; margin: 0; text-align: right; }
+.shop-card__unlocks strong { font-size: var(--ds-type-panel); line-height: var(--ds-type-panel-line); font-weight: var(--ds-weight-bold); }
+.shop-card__unlocks span { color: var(--ds-ink-muted); font-size: var(--ds-type-caption); line-height: var(--ds-type-caption-line); }
+
+.shop-card__actions { position: relative; z-index: 1; display: flex; align-items: center; gap: var(--ds-space-2); }
+
+.shop-card__chevron { transition: rotate var(--ds-duration-slide) var(--ds-ease); }
+.shop-card__chevron.is-open { rotate: 180deg; }
+
+@media (max-width: 44.9375em) {
+  .shop-card { padding: var(--ds-space-3) var(--ds-space-4); }
+  .shop-card__head { grid-template-columns: 2ch auto minmax(0, 1fr) auto auto; gap: var(--ds-space-3); }
+  .shop-card__thumb { width: 3rem; }
+  .shop-card__meta { display: none; }
+}
+
+/* A very narrow ledger (large text on a phone): the swatch steps aside and
+ * the figure joins the name, so the row never scrolls sideways. */
+@container (max-width: 18rem) {
+  .shop-card__head { grid-template-columns: 2ch minmax(0, 1fr); row-gap: 0; }
+  .shop-card__rank { grid-row: 1 / span 3; align-self: start; }
+  .shop-card__thumb { display: none; }
+  .shop-card__info { grid-column: 2; grid-row: 1; }
+  .shop-card__unlocks { grid-column: 2; grid-row: 2; display: flex; flex-wrap: wrap; gap: 0 var(--ds-space-1); align-items: baseline; text-align: left; }
+  .shop-card__unlocks strong { font-size: var(--ds-type-ui); line-height: var(--ds-type-ui-line); }
+  .shop-card__actions { grid-column: 2; grid-row: 3; justify-self: start; margin-left: calc(-1 * var(--ds-space-2)); }
+}
+
+.shop-card__preview-wrap { overflow: hidden; }
+
+.shop-card__preview {
+  display: grid;
+  gap: var(--ds-space-3);
+  margin-top: var(--ds-space-3);
+  padding-top: var(--ds-space-4);
+  border-top: var(--ds-stroke-hair) solid var(--ds-line);
+}
+
+.shop-card__preview-title {
+  margin: 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.shop-tiles { gap: var(--ds-space-3); margin: 0; padding: 0; list-style: none; }
+
+.shop-tile { display: grid; gap: var(--ds-space-1); min-width: 0; color: inherit; text-decoration: none; }
+
+.shop-tile__photo {
+  display: block;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-md);
+  transition: translate var(--ds-duration-press) var(--ds-ease), box-shadow var(--ds-duration-press) var(--ds-ease);
+}
+
+.shop-tile__photo > img { width: 100%; height: 100%; display: block; object-fit: cover; }
+@media (hover: hover) {
+  .shop-tile:hover .shop-tile__photo { translate: -1px -1px; border-color: var(--ds-outline); box-shadow: var(--ds-shadow-control-hover); }
+}
+.shop-tile:focus-visible { outline: none; }
+.shop-tile:focus-visible .shop-tile__photo { outline: var(--ds-stroke) solid var(--ds-ink); outline-offset: 2px; }
+
+.shop-tile__label {
+  overflow: hidden;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shop-tile--all .shop-tile__photo { display: grid; place-content: center; justify-items: center; color: var(--ds-on-accent-fill); background: var(--ds-accent-fill); border-color: var(--ds-outline); }
+.shop-tile--all .shop-tile__label { color: var(--ds-ink); }
+.shop-tile__total { font-size: var(--ds-type-measure); line-height: var(--ds-type-measure-line); font-weight: var(--ds-weight-bold); font-variant-numeric: tabular-nums; }
+.shop-tile__total-label { font-size: var(--ds-type-caption); line-height: var(--ds-type-caption-line); font-weight: var(--ds-weight-semibold); }

@@ -10,27 +10,32 @@
  * own namespace. The client never needs to think about it.
  */
 
-import type { Glaze } from "../types/models";
+import type { Glaze, PlanLayer } from "../types/models";
+import { requestError } from "../lib/failure";
 import { authFetch, authFetchForm } from "../lib/authFetch";
+import { layersText, uploadLayers } from "../lib/comboLayers";
 
 interface UploadResponse {
   success: true;
   combinationId: string;
   entryId: string;
-  /** Derived server-side from `bottomGlazeId == null`. Don't rely on it. */
+  /** Derived server-side from the layer count. Don't rely on it. */
   isSingleGlaze?: boolean;
   /** Set when the server linked this entry back to a piece. */
   pieceId?: string | null;
 }
 
 /**
- * Raw upload row as returned by GET /api/user-combinations.
- * `bottomGlazeId == null` means a single-glaze result (no layered combo).
+ * Raw upload row as returned by GET /api/user-combinations. `layers` is the
+ * truth (application order, base first; one layer = a single-glaze result);
+ * the top/bottom fields mirror the last/first layer, and are all an older
+ * server sends. Read both through `uploadLayers`.
  */
 export interface UserUpload {
   id: string;
   userId: string;
   combinationId: string;
+  layers?: { glazeId: string | null; coats?: number | null }[];
   topGlazeId: string | null;
   bottomGlazeId: string | null;
   topCoats: number;
@@ -47,8 +52,7 @@ export interface UserUpload {
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed: ${res.status}`);
+    throw requestError(res.status, await res.json().catch(() => ({})));
   }
   return res.json();
 }
@@ -60,10 +64,8 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
 export type SlotOrderItem = { t: "f"; i: number } | { t: "e"; u: string };
 
 export interface UploadInput {
-  topGlazeId: string;
-  bottomGlazeId: string | null;
-  topCoats: number;
-  bottomCoats: number;
+  /** Application order (base first); one layer is a single-glaze result. */
+  layers: PlanLayer[];
   cone: string;
   clayBody: string;
   notes: string;
@@ -78,10 +80,16 @@ function buildForm(input: UploadInput): FormData {
   const form = new FormData();
   for (const file of input.files) form.append("images", file);
   form.append("slotOrder", JSON.stringify(input.slotOrder));
-  form.append("topGlazeId", input.topGlazeId);
-  form.append("bottomGlazeId", input.bottomGlazeId || "");
-  form.append("topCoats", String(input.topCoats));
-  form.append("bottomCoats", String(input.bottomCoats));
+  form.append("layers", JSON.stringify(input.layers));
+  // The top/bottom pair, for a server from before N-layer combos (it reads
+  // only the top and base layers).
+  const top = input.layers[input.layers.length - 1];
+  const bottom = input.layers.length > 1 ? input.layers[0] : null;
+  form.append("topGlazeId", top?.glazeId ?? "");
+  form.append("bottomGlazeId", bottom?.glazeId ?? "");
+  form.append("isSingleGlaze", String(input.layers.length === 1));
+  form.append("topCoats", String(top?.coats ?? 2));
+  form.append("bottomCoats", String(bottom?.coats ?? 2));
   form.append("cone", input.cone);
   form.append("clayBody", input.clayBody);
   form.append("notes", input.notes);
@@ -160,36 +168,35 @@ export function toUploadCard(
   upload: UserUpload,
   glazes: Glaze[],
 ): UploadCard {
-  const top = upload.topGlazeId
-    ? glazes.find((g) => g.id === upload.topGlazeId)
-    : undefined;
-  const bottom = upload.bottomGlazeId
-    ? glazes.find((g) => g.id === upload.bottomGlazeId)
-    : undefined;
-  const isSingleGlaze = !upload.bottomGlazeId;
+  const layers = uploadLayers(upload);
+  const named = layers.map((layer) => {
+    const glaze = layer.glazeId ? glazes.find((g) => g.id === layer.glazeId) : undefined;
+    return { glazeId: layer.glazeId, name: glaze?.displayName ?? glaze?.code ?? "Unknown", coats: layer.coats };
+  });
+  const isSingleGlaze = layers.length <= 1;
+  // Coats read top first, like the name.
+  const coats = [...layers].reverse().map((layer) => layer.coats ?? "?").join("/");
 
   if (isSingleGlaze) {
-    const name = top?.displayName ?? top?.code ?? "Single glaze";
+    const glazeId = layers[0]?.glazeId;
     return {
       entryId: upload.id,
       isSingleGlaze: true,
       imageUrl: upload.imageUrls[0] ?? upload.imageUrl,
-      displayName: name,
-      meta: `Cone ${upload.cone ?? "?"} • ${upload.topCoats} coats`,
-      linkTo: upload.topGlazeId
-        ? `/glaze/${upload.topGlazeId}`
+      displayName: glazeId ? named[0].name : "Single glaze",
+      meta: `Cone ${upload.cone ?? "?"} • ${coats || "?"} coats`,
+      linkTo: glazeId
+        ? `/glaze/${glazeId}`
         : `/combination/${upload.combinationId}?entry=${upload.id}`,
     };
   }
 
-  const topName = top?.displayName ?? top?.code ?? "Unknown";
-  const bottomName = bottom?.displayName ?? bottom?.code ?? "Unknown";
   return {
     entryId: upload.id,
     isSingleGlaze: false,
     imageUrl: upload.imageUrls[0] ?? upload.imageUrl,
-    displayName: `${topName} over ${bottomName}`,
-    meta: `Cone ${upload.cone ?? "?"} • ${upload.topCoats}/${upload.bottomCoats} coats`,
+    displayName: layersText(named.map(({ name }) => ({ name }))),
+    meta: `Cone ${upload.cone ?? "?"} • ${coats} coats`,
     linkTo: `/combination/${upload.combinationId}?entry=${upload.id}`,
   };
 }

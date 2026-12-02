@@ -5,10 +5,13 @@
  */
 
 import type {
+  CombinationEntry,
   Glaze,
   GlazeCombination,
   MyGlazesConfig,
 } from "../types/models";
+import { cleanCaption } from "../utils/glazeUtils";
+import { comboIdForGlazes, normalizeCombination, normalizeComboId, uploadLayers } from "../lib/comboLayers";
 
 // Use Azure Blob Storage in production, local files in development
 const AZURE_CDN_URL = import.meta.env.VITE_AZURE_CDN_URL || "";
@@ -44,14 +47,16 @@ interface CombinationsResponse {
 }
 
 // User-uploaded entry (one per upload, grouped by combinationId).
-// Truth for "is this a single-glaze upload?" is `bottomGlazeId == null`.
-// The `isSingleGlaze` field is kept as a server-derived hint for backward
-// compatibility with older payloads on disk.
+// Truth is `layers` (application order, base first); one layer is a
+// single-glaze result. Servers before N-layer combos send only the legacy
+// top/bottom fields (`bottomGlazeId == null` = single glaze), read by
+// `uploadLayers`.
 interface UserCombinationEntry {
   id: string;
   combinationId: string;
   userId: string;
   isSingleGlaze?: boolean;
+  layers?: { glazeId: string | null; coats?: number | null }[];
   topGlazeId: string | null;
   bottomGlazeId: string | null;
   topCoats: number;
@@ -84,6 +89,14 @@ export async function fetchGlazes(): Promise<Glaze[]> {
   }
 
   const data: GlazesResponse = await response.json();
+  // Scraped Mayco captions carry raw "<br>" markup (524 photos); clean them
+  // once here so captions, thumbnail labels and tooltips read as plain text.
+  // The source file is left as published; the scraper now cleans new imports.
+  for (const glaze of data.glazes) {
+    for (const image of glaze.images ?? []) {
+      if (image.alt) image.alt = cleanCaption(image.alt);
+    }
+  }
   return data.glazes;
 }
 
@@ -105,10 +118,11 @@ export async function fetchCombinations(): Promise<GlazeCombination[]> {
   const data: CombinationsResponse = await response.json();
   const scrapedCombinations = data.combinations;
 
-  // Create a map for quick lookup by ID
+  // One combination per ordered layer list (its id); the scraped file's
+  // top/bottom pairs become `layers`.
   const combinationsMap = new Map<string, GlazeCombination>();
   for (const combo of scrapedCombinations) {
-    combinationsMap.set(combo.id, { ...combo });
+    combinationsMap.set(combo.id, normalizeCombination(combo));
   }
 
   // Fetch user-uploaded entries
@@ -120,34 +134,18 @@ export async function fetchCombinations(): Promise<GlazeCombination[]> {
       const glazes = await fetchGlazes();
       const glazeMap = new Map(glazes.map((g) => [g.id, g]));
 
-      // Helper to normalize combination ID to match scraped format
-      // Scraped format: "amaco-c-01-over-c-47" (brand-topCode-over-bottomCode)
-      // User format: "amaco-c-01-over-amaco-c-47" (topGlazeId-over-bottomGlazeId)
-      const normalizeComboId = (id: string): string => {
-        // Check if it matches the user format with brand repeated
-        const match = id.match(/^(\w+)-(.+)-over-\1-(.+)$/);
-        if (match) {
-          // Convert "amaco-c-01-over-amaco-c-47" to "amaco-c-01-over-c-47"
-          return `${match[1]}-${match[2]}-over-${match[3]}`;
-        }
-        return id;
-      };
-
-      // Group user entries by combinationId and merge into combinations
+      // Group user entries by their ordered layers and merge into combinations.
       for (const entry of userData.combinations) {
-        // Single-glaze uploads (no bottom) belong on the glaze detail page,
-        // not on a combination. Truth is `bottomGlazeId == null`.
-        if (!entry.bottomGlazeId) continue;
+        const layers = uploadLayers(entry);
+        // Single-glaze uploads belong on the glaze detail page, not on a
+        // combination.
+        if (layers.length < 2) continue;
 
-        // Generate combinationId from glaze IDs if not present (backwards compatibility)
-        const rawComboId =
-          entry.combinationId ||
-          (entry.topGlazeId && entry.bottomGlazeId
-            ? `${entry.topGlazeId}-over-${entry.bottomGlazeId}`
-            : `user-${entry.id}`);
-
-        // Normalize to match scraped format
-        const comboId = normalizeComboId(rawComboId);
+        // Ids from older clients repeat the brand ("amaco-c-01-over-amaco-c-47");
+        // fold them so every spelling of one layering lands together.
+        const comboId = normalizeComboId(
+          entry.combinationId || comboIdForGlazes(layers.map((layer) => layer.glazeId)),
+        );
 
         if (combinationsMap.has(comboId)) {
           // Add entry to existing combination (scraped or already processed user combo)
@@ -156,7 +154,7 @@ export async function fetchCombinations(): Promise<GlazeCombination[]> {
           existing.entries.push(transformUserEntry(entry));
         } else {
           // Create new user combination
-          const newCombo = createUserCombination(entry, comboId, glazeMap);
+          const newCombo = createUserCombination(entry, layers, comboId, glazeMap);
           combinationsMap.set(comboId, newCombo);
         }
       }
@@ -177,7 +175,7 @@ export async function fetchCombinations(): Promise<GlazeCombination[]> {
 /**
  * Transform a user entry to the CombinationEntry format
  */
-function transformUserEntry(entry: UserCombinationEntry) {
+function transformUserEntry(entry: UserCombinationEntry): CombinationEntry {
   // Support both imageUrls array and legacy single imageUrl
   const urls = entry.imageUrls || (entry.imageUrl ? [entry.imageUrl] : []);
 
@@ -186,8 +184,7 @@ function transformUserEntry(entry: UserCombinationEntry) {
     userId: entry.userId,
     submittedBy: "Community",
     isOfficial: false,
-    topCoats: entry.topCoats || 2,
-    bottomCoats: entry.bottomCoats || 2,
+    coats: uploadLayers(entry).map((layer) => layer.coats || 2),
     cone: entry.cone || "Unknown",
     clayBody: entry.clayBody || null,
     notes: entry.notes || null,
@@ -205,29 +202,24 @@ function transformUserEntry(entry: UserCombinationEntry) {
  */
 function createUserCombination(
   entry: UserCombinationEntry,
+  uploaded: { glazeId: string }[],
   comboId: string,
   glazeMap: Map<string, Glaze>,
 ): GlazeCombination {
-  const topGlaze = glazeMap.get(entry.topGlazeId || "");
-  const bottomGlaze = glazeMap.get(entry.bottomGlazeId || "");
-
-  const topName = topGlaze?.displayName || "Unknown Glaze";
-  const bottomName = bottomGlaze?.displayName || "Unknown Glaze";
+  const layers = uploaded.map(({ glazeId }) => {
+    const glaze = glazeMap.get(glazeId);
+    return {
+      glazeId,
+      displayName: glaze?.displayName || "Unknown Glaze",
+      code: glaze?.code,
+    };
+  });
 
   return {
     id: comboId,
     source: "user" as const,
-    displayName: `${topName} over ${bottomName}`,
-    topGlaze: {
-      glazeId: entry.topGlazeId || "unknown",
-      displayName: topName,
-      code: topGlaze?.code,
-    },
-    bottomGlaze: {
-      glazeId: entry.bottomGlazeId || "unknown",
-      displayName: bottomName,
-      code: bottomGlaze?.code,
-    },
+    displayName: [...layers].reverse().map((layer) => layer.displayName).join(" over "),
+    layers,
     entries: [transformUserEntry(entry)],
     createdAt: entry.createdAt,
   };
@@ -260,14 +252,13 @@ export async function fetchUserGlazeResults(
     if (!response.ok) return [];
     const data: UserCombinationsResponse = await response.json();
     return data.combinations
-      .filter(
-        (e) => !e.bottomGlazeId && e.topGlazeId === glazeId,
-      )
-      .map((e) => ({
+      .map((e) => ({ e, layers: uploadLayers(e) }))
+      .filter(({ layers }) => layers.length === 1 && layers[0].glazeId === glazeId)
+      .map(({ e, layers }) => ({
         id: e.id,
         userId: e.userId,
-        glazeId: e.topGlazeId!,
-        coats: e.topCoats,
+        glazeId,
+        coats: layers[0].coats ?? 2,
         cone: e.cone,
         clayBody: e.clayBody,
         notes: e.notes,

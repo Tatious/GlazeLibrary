@@ -8,6 +8,8 @@
  *   - pointer-event based drag-and-drop to reorder (works on mouse + touch;
  *     touch uses a 350ms long-press to enter drag mode so a normal tap or
  *     scroll attempt is unaffected)
+ *   - a "Make cover" button on every photo after the first, and ← → on a
+ *     focused photo, so the order never depends on dragging
  *   - the "Add more" tile that opens a file picker
  *   - an optional secondary grid of fired-stage piece photos that the user
  *     can toggle into the main slot list
@@ -19,7 +21,8 @@
 import { useEffect, useRef, useState } from "react";
 import { prefixCdnUrl } from "../utils/glazeUtils";
 import { randomId } from "../utils/randomId";
-import { Check, Close, Plus } from "./Icons";
+import { AddPhotoIcon, CheckIcon, RemoveIcon } from "@tatious/icons";
+import { Button, IconButton } from "@tatious/ui";
 
 // Long-press duration before a touch begins a reorder (matches iOS).
 const TOUCH_LONG_PRESS_MS = 350;
@@ -42,6 +45,8 @@ interface SlotImagePickerProps {
   onError?: (message: string) => void;
   /** Optional set of piece photos the user can pull into a slot. */
   pieceFiredPhotos?: string[];
+  /** The piece those photos come from, named over them. */
+  pieceName?: string;
 }
 
 export function SlotImagePicker({
@@ -50,6 +55,7 @@ export function SlotImagePicker({
   maxSlots = 10,
   onError,
   pieceFiredPhotos = [],
+  pieceName,
 }: SlotImagePickerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragFromIndex, setDragFromIndex] = useState<number | null>(null);
@@ -97,12 +103,12 @@ export function SlotImagePicker({
     if (files.length === 0) return;
     for (const file of files) {
       if (!file.type.startsWith("image/")) {
-        onError?.("Please select only image files");
+        onError?.("Choose image files only.");
         return;
       }
     }
     if (slots.length + files.length > maxSlots) {
-      onError?.(`Maximum ${maxSlots} images per entry`);
+      onError?.(`A result holds up to ${maxSlots} photos.`);
       return;
     }
     addFiles(files);
@@ -119,6 +125,23 @@ export function SlotImagePicker({
       next.splice(to, 0, moved);
       return next;
     });
+
+  // Moves from the keyboard or "Make cover" keep focus on the moved photo
+  // and say where it went.
+  const [moveMessage, setMoveMessage] = useState("");
+  const pendingFocusRef = useRef<number | null>(null);
+  const moveAndFocus = (from: number, to: number) => {
+    if (to < 0 || to >= slots.length || from === to) return;
+    moveSlot(from, to);
+    pendingFocusRef.current = to;
+    setMoveMessage(`Photo moved to ${to + 1} of ${slots.length}${to === 0 ? ", cover" : ""}`);
+  };
+  useEffect(() => {
+    const index = pendingFocusRef.current;
+    if (index === null) return;
+    pendingFocusRef.current = null;
+    slotRefs.current[index]?.focus();
+  }, [slots]);
 
   const togglePiecePhoto = (url: string) =>
     onSlotsChange((prev) => {
@@ -234,6 +257,8 @@ export function SlotImagePicker({
     clearLongPress();
   };
 
+  const draggable = slots.length > 1;
+
   return (
     <>
       <input
@@ -243,10 +268,12 @@ export function SlotImagePicker({
         multiple
         onChange={handleFileChange}
         className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
       />
 
       {/* Photo grid — slots reorderable on mouse and touch. */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-2">
+      <div className="gl-slots">
         {slots.map((slot, index) => (
           <div
             key={slot.id}
@@ -254,16 +281,28 @@ export function SlotImagePicker({
               slotRefs.current[index] = el;
             }}
             // touch-action: none so a long-press drag isn't hijacked by browser scroll.
-            style={slots.length > 1 ? { touchAction: "none" } : undefined}
-            className={`relative aspect-square rounded-lg overflow-hidden border-2 transition-colors select-none ${
-              slots.length > 1 ? "cursor-grab active:cursor-grabbing" : ""
-            } ${
-              dragFromIndex === index
-                ? "opacity-50 border-terracotta-400"
-                : dragOverIndex === index
-                  ? "border-terracotta-400 border-dashed"
-                  : "border-clay-200 dark:border-earth-600"
-            }`}
+            style={draggable ? { touchAction: "none" } : undefined}
+            className={[
+              "gl-thumb gl-slot",
+              draggable ? "gl-slot--draggable" : "",
+              dragFromIndex === index ? "is-dragging" : "",
+              dragOverIndex === index && dragFromIndex !== index ? "is-over" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            tabIndex={0}
+            role="group"
+            aria-label={`Photo ${index + 1} of ${slots.length}${index === 0 ? ", cover" : ""}`}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                moveAndFocus(index, index - 1);
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                moveAndFocus(index, index + 1);
+              }
+            }}
             onPointerDown={(e) => handleSlotPointerDown(e, index)}
             onPointerMove={handleSlotPointerMove}
             onPointerUp={handleSlotPointerEnd}
@@ -271,78 +310,76 @@ export function SlotImagePicker({
           >
             <img
               src={slot.file ? slot.previewUrl : prefixCdnUrl(slot.previewUrl)}
-              alt={`Photo ${index + 1}`}
-              className="w-full h-full object-cover pointer-events-none"
+              alt=""
             />
-            {index === 0 && (
-              <span className="absolute top-1 left-1 px-1.5 py-0.5 text-xs font-medium rounded bg-moss-500 text-white">
-                Cover
-              </span>
+            {index === 0 ? (
+              <span className="gl-photo-label gl-photo-label--corner">Cover</span>
+            ) : (
+              <Button
+                data-slot-action
+                variant="secondary"
+                size="sm"
+                className="gl-slot__cover"
+                onClick={() => moveAndFocus(index, 0)}
+              >
+                Make cover
+              </Button>
             )}
-            <button
-              type="button"
+            <IconButton
               data-slot-action
+              size="sm"
+              label={`Remove photo ${index + 1}`}
+              className="gl-slot__remove"
               onClick={() => removeSlot(slot.id)}
-              className="absolute top-1 right-1 p-1 rounded-full bg-black/50 text-white hover:bg-red-600 transition-colors"
             >
-              <Close />
-            </button>
+              <RemoveIcon aria-hidden="true" />
+            </IconButton>
           </div>
         ))}
 
-        {/* Add-more tile */}
+        {/* Add-more tile: a dashed drop target */}
         {slots.length < maxSlots && (
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="aspect-square rounded-lg border-2 border-dashed border-clay-300 dark:border-earth-600 bg-clay-50 dark:bg-earth-800 flex flex-col items-center justify-center gap-1 hover:border-clay-400 dark:hover:border-earth-500 transition-colors"
+            className="gl-dropzone"
           >
-            <Plus size="2xl" tone="muted" strokeWidth={1.5} />
-            <span className="text-xs text-clay-400 dark:text-clay-500">
-              {slots.length === 0 ? "Add photos" : "Add more"}
-            </span>
+            <AddPhotoIcon aria-hidden="true" />
+            <span>{slots.length === 0 ? "Add photos" : "Add more"}</span>
           </button>
         )}
       </div>
 
+      <span className="ds-visually-hidden" aria-live="polite">{moveMessage}</span>
+
       {/* Pick from fired piece photos */}
       {pieceFiredPhotos.length > 0 && (
-        <div className="mt-3">
-          <p className="text-xs font-medium text-clay-600 dark:text-clay-400 mb-2">
-            Or add photos from your fired piece
-          </p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {pieceFiredPhotos.map((url) => {
+        <>
+          <p className="gl-slots__subhead">{pieceName ? `From ${pieceName}` : "From your fired piece"}</p>
+          <div className="gl-slots">
+            {pieceFiredPhotos.map((url, index) => {
               const isInSlots = slots.some((s) => s.existingUrl === url);
               return (
                 <button
                   key={url}
                   type="button"
                   onClick={() => togglePiecePhoto(url)}
-                  className={`relative aspect-square rounded-lg overflow-hidden border-2 transition-colors ${
-                    isInSlots
-                      ? "border-terracotta-500 ring-2 ring-terracotta-400/50"
-                      : "border-clay-200 dark:border-earth-600"
-                  }`}
+                  className="gl-thumb"
+                  aria-pressed={isInSlots}
+                  aria-label={`Fired piece photo ${index + 1}`}
                 >
-                  <img
-                    src={prefixCdnUrl(url)}
-                    alt="Fired piece photo"
-                    className="w-full h-full object-cover"
-                  />
-                  {isInSlots && (
-                    <div className="absolute inset-0 bg-terracotta-500/20 flex items-center justify-center">
-                      <Check
-                        className="w-6 h-6 text-white drop-shadow"
-                        strokeWidth={2.5}
-                      />
-                    </div>
-                  )}
+                  <img src={prefixCdnUrl(url)} alt="" />
+                  <span
+                    className={`gl-select-mark${isInSlots ? " is-selected" : ""}`}
+                    aria-hidden="true"
+                  >
+                    {isInSlots ? <CheckIcon /> : null}
+                  </span>
                 </button>
               );
             })}
           </div>
-        </div>
+        </>
       )}
     </>
   );

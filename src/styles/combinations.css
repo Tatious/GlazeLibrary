@@ -1,0 +1,370 @@
+/* combinations: app-specific layout and visuals on @tatious/ui tokens (var(--ds-*)). */
+
+/* ---------- Shared bits ---------- */
+
+.gl-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Photo-led cards (uploads, discover picks): square, un-tinted covers. */
+.gl-photo-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  gap: var(--ds-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (max-width: 44.9375em) {
+  .gl-photo-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); gap: var(--ds-space-3); }
+}
+
+.gl-photo-card { gap: var(--ds-space-2); padding: calc(var(--ds-space-3) + 1px); }
+.gl-photo-card .ds-card__media { position: relative; aspect-ratio: 1; }
+.gl-photo-card .ds-card__media > img { object-fit: cover; }
+.gl-photo-card .ds-card__media.ds-card__media--bleed {
+  margin: calc(-1 * (var(--ds-space-3) + 1px)) calc(-1 * (var(--ds-space-3) + 1px)) 0;
+}
+.gl-photo-card .ds-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+.gl-photo-card .ds-card__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2); }
+
+.gl-photo-card__empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+}
+
+.gl-photo-card__empty svg { width: 2rem; height: 2rem; }
+
+/* ---------- Combination detail ---------- */
+
+.gl-combo-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin-top: var(--ds-space-1);
+}
+
+.gl-combo-badges svg { width: 0.875rem; height: 0.875rem; }
+
+.gl-combo-detail {
+  display: grid;
+  gap: var(--ds-space-6);
+  align-items: start;
+}
+
+@media (min-width: 45em) {
+  /* Like the glaze hero: the window less the top bar and the page title above it. */
+  .gl-combo-detail { --gl-hero-cap: max(18rem, calc(100dvh - var(--ds-topbar-height, 4.5rem) - 12.5rem)); }
+  .gl-combo-detail { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .gl-combo-hero { position: sticky; top: var(--ds-space-6); }
+}
+
+.gl-combo-hero { display: grid; gap: var(--ds-space-3); min-width: 0; }
+
+/* Square, as tall as the viewport allows (on wider screens, below the top bar
+ * and the title), so the whole photo shows; any shape is contained on the paper. */
+.gl-combo-hero__frame {
+  --ds-media-label-inset: var(--ds-space-3);
+  position: relative;
+  width: min(100%, var(--gl-hero-cap, 80vh));
+  /* The photo's own shape, clamped in JS between square and 4:3 landscape. */
+  aspect-ratio: var(--gl-photo-ratio, 1);
+  justify-self: center;
+  overflow: hidden;
+  background: var(--ds-paper);
+  border: var(--ds-stroke) solid var(--ds-outline);
+  /* A specimen window like the glaze hero: the stage shape, no panel sheet. */
+  border-radius: var(--ds-radius-stage);
+}
+
+.gl-combo-hero__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+.gl-combo-hero__expand { position: absolute; top: var(--ds-space-3); right: var(--ds-space-3); }
+
+.gl-combo-hero__empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--ds-ink-muted);
+}
+
+.gl-combo-thumbs {
+  display: flex;
+  gap: var(--ds-space-2);
+  width: min(100%, var(--gl-hero-cap, 80vh));
+  justify-self: center;
+  overflow-x: auto;
+  padding: 2px 2px var(--ds-space-2);
+}
+
+.gl-combo-thumb {
+  flex: none;
+  width: 3.5rem;
+  height: 3.5rem;
+}
+
+.gl-combo-info { display: grid; gap: var(--ds-space-6); min-width: 0; }
+.gl-combo-entry { display: grid; gap: var(--ds-space-4); }
+.gl-combo-notes { font-weight: var(--ds-weight-regular); white-space: pre-line; }
+
+.gl-combo-layer__thumb {
+  display: block;
+  width: 3rem;
+  height: 3rem;
+  object-fit: cover;
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+}
+
+
+.gl-combo-add-entry { justify-self: start; }
+
+.gl-combo-related { display: grid; gap: var(--ds-space-4); }
+.gl-combo-related > h2 { margin: 0; }
+
+/* ---------- Upload (task form) ---------- */
+
+.gl-upload__form { display: grid; gap: var(--ds-space-6); }
+.gl-upload__fields { display: grid; gap: var(--ds-space-4); }
+
+/* A glaze picker with its coat count beside it. */
+.gl-upload__layer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7.5rem;
+  gap: var(--ds-space-3);
+  align-items: start;
+}
+
+.gl-upload__pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--ds-space-3);
+}
+
+.gl-upload__tag-groups { display: grid; gap: var(--ds-space-4); }
+.gl-upload__tag-group { display: grid; gap: var(--ds-space-2); }
+.gl-upload__tag-label {
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+/* The sticky footer: status (hint or progress) on the left, Cancel + primary on the right. */
+.gl-upload__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3) var(--ds-space-5);
+}
+
+.gl-upload__status { flex: 1 1 14rem; min-width: 0; }
+.gl-upload__hint {
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+
+.gl-upload__buttons { display: flex; gap: var(--ds-space-3); margin-left: auto; }
+
+@media (min-width: 45em) {
+  .gl-upload__actions { padding-inline: 0; }
+  .gl-upload__actions .ds-button { width: auto; min-height: var(--ds-control-lg); font-size: var(--ds-type-ui); }
+}
+
+/* Phones: edge to edge under the page padding, one full-width primary (Back already cancels). */
+@media (max-width: 44.9375em) {
+  .gl-upload__actions { margin-inline: calc(-1 * var(--ds-space-4)); }
+  .gl-upload__status { flex-basis: 100%; }
+  .gl-upload__status:has(.gl-upload__hint--summary) { display: none; }
+  .gl-upload__buttons { flex: 1 1 100%; margin-left: 0; }
+  .gl-upload__cancel { display: none; }
+}
+
+/* ---------- Discover: swipe deck ---------- */
+
+.gl-discover { gap: var(--ds-space-4); }
+
+.gl-discover__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3) var(--ds-space-5);
+}
+
+.gl-discover__owned { flex: none; gap: var(--ds-space-3); min-height: var(--ds-control-md); }
+
+.gl-discover__progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: center;
+  gap: var(--ds-space-2) var(--ds-space-4);
+}
+
+.gl-discover__progress .ds-progress { flex: 1 1 16rem; }
+
+/* The deck: portrait on phones, a wider landscape card on short screens. */
+.gl-discover__deck {
+  position: relative;
+  justify-self: center;
+  width: min(100%, 24rem, calc((100svh - 24.5rem) * 0.75));
+  min-width: min(100%, 16rem);
+  aspect-ratio: 3 / 4;
+}
+
+/* Phones: the card takes the height left between the controls and Pass / Pick, so both stay above the tab bar. */
+@media (max-width: 44.9375em) {
+  .gl-discover__deck { width: 100%; height: max(18rem, calc(100svh - 29rem)); aspect-ratio: auto; }
+  /* A task screen: the tab bar steps aside and the deck takes its room. */
+  .ds-app-shell--task .gl-discover__deck { height: max(18rem, calc(100svh - 26.5rem)); }
+}
+
+@media (orientation: landscape) and (max-height: 37.5em) {
+  .gl-discover__deck { width: min(100%, 32rem); height: auto; aspect-ratio: 16 / 9; }
+}
+
+.gl-discover__done { position: absolute; inset: 0; align-content: center; }
+
+.gl-swipe {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.gl-swipe:active { cursor: grabbing; }
+
+.gl-swipe__card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--ds-ink);
+  background: var(--ds-surface-raised);
+  border: var(--ds-stroke) solid var(--ds-outline);
+  border-radius: var(--ds-radius-leaf);
+  /* A panel-like surface: flat, named by its ink edge (container A; depth is for actions). */
+}
+
+.gl-swipe__media {
+  --ds-media-label-inset: var(--ds-space-3);
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--ds-stage);
+  border-bottom: var(--ds-stroke) solid var(--ds-outline);
+}
+
+.gl-swipe__media > img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+
+.gl-swipe__empty { display: grid; place-items: center; height: 100%; color: var(--ds-ink-muted); }
+
+
+.gl-swipe__stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  padding: var(--ds-space-1) var(--ds-space-4);
+  background: var(--ds-surface-raised);
+  border: 4px solid currentColor;
+  border-radius: var(--ds-radius-sm);
+  font-size: var(--ds-type-display);
+  line-height: var(--ds-type-display-line);
+  font-weight: var(--ds-weight-bold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+.gl-swipe__stamp--pick { color: var(--ds-success); rotate: -16deg; }
+.gl-swipe__stamp--pass { color: var(--ds-ink); rotate: 16deg; }
+
+.gl-swipe__info { flex: none; display: grid; gap: 2px; padding: var(--ds-space-4) var(--ds-space-5); }
+
+.gl-swipe__title {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--ds-type-panel);
+  line-height: var(--ds-type-panel-line);
+  font-weight: var(--ds-weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl-swipe__subtitle {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (orientation: landscape) and (max-height: 37.5em) {
+  .gl-swipe__card { flex-direction: row; }
+  .gl-swipe__media { flex: none; height: 100%; aspect-ratio: 1; border-bottom: 0; border-right: var(--ds-stroke) solid var(--ds-outline); }
+  .gl-swipe__info { flex: 1 1 auto; align-content: center; min-width: 0; }
+  .gl-swipe__title, .gl-swipe__subtitle { white-space: normal; }
+  .gl-swipe__stamp { font-size: var(--ds-type-section); line-height: var(--ds-type-section-line); }
+}
+
+/* Large touch targets for Pass / Pick, each labelled underneath. */
+.gl-discover__actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--ds-space-8);
+  padding-block: var(--ds-space-2);
+}
+
+.gl-act { display: grid; justify-items: center; gap: var(--ds-space-2); }
+.gl-act__label { color: var(--ds-ink); font-size: var(--ds-type-ui); line-height: var(--ds-type-ui-line); font-weight: var(--ds-weight-semibold); }
+.gl-act__label kbd { margin-inline-start: var(--ds-space-1); color: var(--ds-ink-muted); font: inherit; }
+
+@media (pointer: coarse) {
+  .gl-act__label kbd { display: none; }
+}
+
+.gl-discover__action { width: 4rem; height: 4rem; }
+.gl-discover__action svg { width: 1.75rem; height: 1.75rem; }
+
+/* Pick is the deck's primary: a round primary button. */
+.ds-button.gl-discover__action--pick { min-width: 0; padding: 0; border-radius: var(--ds-radius-full); }
+
+.gl-discover__state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ds-space-3); }
+
+/* ---------- Discover: results ---------- */
+
+.gl-discover-results__name { margin: 0; font-size: var(--ds-type-panel); line-height: var(--ds-type-panel-line); font-weight: var(--ds-weight-semibold); }
+.gl-discover-results__note { margin: var(--ds-space-1) 0 0; color: var(--ds-ink-muted); font-size: var(--ds-type-caption); line-height: var(--ds-type-caption-line); }
+.gl-discover-results__save { display: grid; gap: var(--ds-space-4); }
+.gl-discover-results__stats { text-align: center; }

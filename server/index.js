@@ -5,6 +5,7 @@
  *   - App-level middleware (CORS, JSON, static)
  *   - Storage init + one-time JSON migrations
  *   - Mount per-resource routers from ./routes/*
+ *   - Design switch (/design/*, classic or new build per cookie)
  *   - Error handler + SPA fallback in production
  *
  * Per-route logic lives under ./routes/. Shared helpers are under ./lib/ and
@@ -33,6 +34,7 @@ import collectionsRoutes from "./routes/collections.js";
 import piecesRoutes from "./routes/pieces.js";
 import profileRoutes from "./routes/profile.js";
 import adminRoutes from "./routes/admin.js";
+import { designStatic, designSwitchRouter } from "./lib/design.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,12 +77,19 @@ app.use(
   express.static(path.join(__dirname, "../public/uploads")),
 );
 
+// Design switch: the `gl-design` cookie picks the new build (dist/) or the
+// classic one (dist-classic/, `npm run build:classic`). /design/:design sets
+// it; in development Vite proxies /design here and serves dist-classic itself.
+const distPath = path.join(__dirname, "../dist");
+const classicPath = path.join(__dirname, "../dist-classic");
+const designs = designStatic({ distPath, classicPath });
+app.use(designSwitchRouter({ classicPath, secure: isProduction }));
+
 if (isProduction) {
-  const distPath = path.join(__dirname, "../dist");
   const publicPath = path.join(__dirname, "../public");
-  app.use(express.static(distPath));
+  app.use(designs.assets);
   app.use(express.static(publicPath));
-  console.log(`Serving static files from: ${distPath}`);
+  console.log(`Serving static files from: ${distPath} (classic: ${classicPath})`);
   console.log(`Serving public files from: ${publicPath}`);
 }
 
@@ -128,10 +137,7 @@ app.use((error, req, res, _next) => {
 });
 
 if (isProduction) {
-  const distPath = path.join(__dirname, "../dist");
-  app.use((req, res) => {
-    res.sendFile(path.join(distPath, "index.html"));
-  });
+  app.use(designs.fallback);
 }
 
 // =============================================================================
@@ -147,6 +153,7 @@ async function startServer() {
     Migrations.addPieceWeightColumn();
     Migrations.addResourceMembersTable();
     Migrations.addResourceMemberStatusColumn();
+    Migrations.addComboLayers();
     // One-shot: seed the shared inventory table from any existing per-user
     // `my_glazes` rows. Idempotent (tracked in schema_migrations).
     Inventory.seedFromMyGlazes();

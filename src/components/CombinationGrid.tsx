@@ -7,10 +7,11 @@
 
 import React from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { useMediaQuery } from "@tatious/ui";
 import { GlazeCombination } from "../types/models";
 import { CombinationCard } from "./CombinationCard";
 import type { SelectionStore } from "../hooks/useBatchSelect";
-import { useGridColumns, type ColumnMap } from "../hooks/useGridColumns";
+import { COMBINATION_COLUMNS, useGridColumns } from "../hooks/useGridColumns";
 
 interface CombinationGridProps {
   combinations: GlazeCombination[];
@@ -21,11 +22,10 @@ interface CombinationGridProps {
   selectionStore?: SelectionStore;
 }
 
-const GAP = 16;
+// Matches `.gl-card-row`'s gap in cards.css (space-5, space-3 below 720 px).
+const GAP = 20;
+const GAP_COMPACT = 12;
 
-// Matches the Tailwind classes used by `CombinationGridSimple`:
-// grid-cols-2 xsl:grid-cols-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5
-const COLS: ColumnMap = { base: 2, xsl: 4, md: 3, lg: 4, xl: 5 };
 
 export function CombinationGrid({
   combinations,
@@ -36,7 +36,8 @@ export function CombinationGrid({
   const [rowHeight, setRowHeight] = React.useState(300); // Initial estimate
   const observerRef = React.useRef<ResizeObserver | null>(null);
 
-  const columnCount = useGridColumns(COLS);
+  const columnCount = useGridColumns(COMBINATION_COLUMNS);
+  const gap = useMediaQuery("(max-width: 44.9375em)") ? GAP_COMPACT : GAP;
 
   // Callback ref for measurement row
   const measureRowRef = React.useCallback((node: HTMLDivElement | null) => {
@@ -90,7 +91,11 @@ export function CombinationGrid({
     count: rows,
     estimateSize: React.useCallback(() => rowHeight, [rowHeight]),
     overscan: 5,
-    gap: GAP,
+    gap,
+    // Start from the top, not the window's scroll at mount: on a forward navigation that is the
+    // previous page's (clamped) offset, and the virtualizer's size corrections would scroll back to
+    // it after ScrollManager reset to the top. ScrollManager owns positioning, including Back.
+    initialOffset: 0,
   });
 
   // Force virtualizer to re-measure when rowHeight changes (but only once per change)
@@ -113,7 +118,7 @@ export function CombinationGrid({
       {/* Hidden measurement row - measures card height only, virtualizer handles gap */}
       <div
         ref={measureRowRef}
-        className="grid gap-4"
+        className="gl-card-row"
         style={{
           position: "absolute",
           visibility: "hidden",
@@ -154,7 +159,7 @@ export function CombinationGrid({
             <div
               key={virtualRow.index}
               data-index={virtualRow.index}
-              className="grid gap-4"
+              className="gl-card-row"
               style={{
                 position: "absolute",
                 top: 0,
@@ -187,7 +192,7 @@ export function CombinationGridSimple({
   selectionStore,
 }: CombinationGridProps) {
   return (
-    <div className="grid grid-cols-2 xsl:grid-cols-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+    <div className="gl-card-grid">
       {combinations.map((combination) => (
         <CombinationCard
           key={combination.id}

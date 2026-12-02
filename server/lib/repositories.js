@@ -9,6 +9,11 @@
 
 import db from "./db.js";
 import { parseJsonOrDefault, stringifyOrNull } from "./json.js";
+import {
+  layersFromUploadRow,
+  legacyUploadColumns,
+  normalizePlanRow,
+} from "./comboLayers.js";
 
 const j = stringifyOrNull;
 const p = parseJsonOrDefault;
@@ -20,18 +25,22 @@ const p = parseJsonOrDefault;
 function rowToUpload(row) {
   if (!row) return null;
   const imageUrls = p(row.image_urls_json, []);
-  // Truth is bottom_glaze_id being null. The legacy column is kept for older
-  // rows but derived here so callers only see one consistent shape.
-  const isSingleGlaze = !row.bottom_glaze_id;
+  // Truth is the layer list (`layers_json`, else the legacy top/bottom
+  // columns). One layer is a single-glaze result. The legacy fields are
+  // derived from the layers so older clients read the same shape as before.
+  const layers = layersFromUploadRow(row);
+  const legacy = legacyUploadColumns(layers);
+  const isSingleGlaze = layers.length <= 1;
   return {
     id: row.id,
     userId: row.user_id,
     combinationId: row.combination_id,
     isSingleGlaze: isSingleGlaze || undefined,
-    topGlazeId: row.top_glaze_id,
-    bottomGlazeId: row.bottom_glaze_id,
-    topCoats: row.top_coats,
-    bottomCoats: row.bottom_coats,
+    layers,
+    topGlazeId: legacy.topGlazeId,
+    bottomGlazeId: legacy.bottomGlazeId,
+    topCoats: legacy.topCoats,
+    bottomCoats: legacy.bottomCoats,
     cone: row.cone,
     clayBody: row.clay_body,
     notes: row.notes,
@@ -55,28 +64,28 @@ export const Uploads = {
       db.prepare("SELECT * FROM uploads WHERE id = ?").get(id),
     );
   },
+  /** `entry.layers` (application order) is the truth; top/bottom are derived. */
   insert(entry) {
+    const layers = entry.layers ?? [];
+    const legacy = legacyUploadColumns(layers);
     db.prepare(
       `INSERT INTO uploads (
         id, user_id, combination_id, is_single_glaze,
-        top_glaze_id, bottom_glaze_id, top_coats, bottom_coats,
+        top_glaze_id, bottom_glaze_id, top_coats, bottom_coats, layers_json,
         cone, clay_body, notes, tags_json, image_urls_json, created_at
       ) VALUES (
         @id, @userId, @combinationId, @isSingleGlaze,
-        @topGlazeId, @bottomGlazeId, @topCoats, @bottomCoats,
+        @topGlazeId, @bottomGlazeId, @topCoats, @bottomCoats, @layersJson,
         @cone, @clayBody, @notes, @tagsJson, @imageUrlsJson, @createdAt
       )`,
     ).run({
       id: entry.id,
       userId: entry.userId,
       combinationId: entry.combinationId,
-      // The column is preserved for schema continuity but the truth is
-      // `bottomGlazeId IS NULL` (see `rowToUpload`).
-      isSingleGlaze: entry.bottomGlazeId ? 0 : 1,
-      topGlazeId: entry.topGlazeId,
-      bottomGlazeId: entry.bottomGlazeId,
-      topCoats: entry.topCoats,
-      bottomCoats: entry.bottomCoats,
+      // Kept for schema continuity; the truth is the layer count.
+      isSingleGlaze: layers.length > 1 ? 0 : 1,
+      ...legacy,
+      layersJson: j(layers),
       cone: entry.cone,
       clayBody: entry.clayBody,
       notes: entry.notes,
@@ -90,13 +99,16 @@ export const Uploads = {
     const existing = Uploads.get(id);
     if (!existing) return null;
     const next = { ...existing, ...updates, updatedAt: new Date().toISOString() };
+    const legacy = legacyUploadColumns(next.layers);
     db.prepare(
       `UPDATE uploads SET
         combination_id  = @combinationId,
+        is_single_glaze = @isSingleGlaze,
         top_glaze_id    = @topGlazeId,
         bottom_glaze_id = @bottomGlazeId,
         top_coats       = @topCoats,
         bottom_coats    = @bottomCoats,
+        layers_json     = @layersJson,
         cone            = @cone,
         clay_body       = @clayBody,
         notes           = @notes,
@@ -107,10 +119,9 @@ export const Uploads = {
     ).run({
       id,
       combinationId: next.combinationId,
-      topGlazeId: next.topGlazeId,
-      bottomGlazeId: next.bottomGlazeId,
-      topCoats: next.topCoats,
-      bottomCoats: next.bottomCoats,
+      isSingleGlaze: next.layers.length > 1 ? 0 : 1,
+      ...legacy,
+      layersJson: j(next.layers),
       cone: next.cone,
       clayBody: next.clayBody,
       notes: next.notes,
@@ -238,7 +249,8 @@ function rowToPiece(row) {
     weight: row.weight ?? null,
     currentStage: row.current_stage,
     stageRecords: p(row.stage_records_json, []),
-    glazes: p(row.glazes_json, []),
+    // Plan rows are normalized to `layers` (with the legacy pair mirrored).
+    glazes: p(row.glazes_json, []).map(normalizePlanRow),
     inspoCollectionId: row.inspo_collection_id || null,
     publishedEntries: p(row.published_entries_json, []),
     isArchived: !!row.is_archived,
@@ -312,7 +324,7 @@ export const Pieces = {
       weight: piece.weight ?? null,
       currentStage: piece.currentStage,
       stageRecordsJson: j(piece.stageRecords || []),
-      glazesJson: j(piece.glazes || []),
+      glazesJson: j((piece.glazes || []).map(normalizePlanRow)),
       inspoCollectionId: piece.inspoCollectionId ?? null,
       publishedEntriesJson: j(piece.publishedEntries || []),
       isArchived: piece.isArchived ? 1 : 0,
@@ -347,7 +359,7 @@ export const Pieces = {
       weight: next.weight ?? null,
       currentStage: next.currentStage,
       stageRecordsJson: j(next.stageRecords || []),
-      glazesJson: j(next.glazes || []),
+      glazesJson: j((next.glazes || []).map(normalizePlanRow)),
       inspoCollectionId: next.inspoCollectionId ?? null,
       publishedEntriesJson: j(next.publishedEntries || []),
       isArchived: next.isArchived ? 1 : 0,
@@ -607,6 +619,32 @@ export const ResourceMembers = {
       ? ResourceMembers.get(resourceType, resourceId, userId)
       : null;
   },
+  /**
+   * Put back a member row exactly as it was (role, status, who added them and
+   * when), for an owner undoing a removal. Never upgrades a pending invite.
+   */
+  restore(resourceType, resourceId, member) {
+    if (!["piece", "collection"].includes(resourceType)) {
+      throw new Error(`ResourceMembers.restore: invalid resourceType ${resourceType}`);
+    }
+    if (!["pending", "accepted"].includes(member.status)) {
+      throw new Error(`ResourceMembers.restore: invalid status ${member.status}`);
+    }
+    db.prepare(
+      `INSERT OR IGNORE INTO resource_members
+         (resource_type, resource_id, user_id, role, status, added_by, added_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      resourceType,
+      resourceId,
+      member.userId,
+      member.role,
+      member.status,
+      member.addedBy,
+      member.addedAt,
+    );
+    return ResourceMembers.get(resourceType, resourceId, member.userId);
+  },
   remove(resourceType, resourceId, userId) {
     return (
       db
@@ -687,6 +725,44 @@ export const Migrations = {
         ON resource_members(user_id, resource_type);
     `);
     Migrations.markRun(NAME);
+  },
+  /**
+   * N-layer combinations: add `uploads.layers_json` and write every existing
+   * upload's layers from its top/bottom columns (bottom first, then top; one
+   * layer when there is no bottom), and give every piece plan row a `layers`
+   * list from its glazeId/overGlazeId pair. The legacy columns and fields are
+   * left in place (and kept mirrored on later writes), so 2-layer records
+   * read the same before and after and an older build can still be rolled
+   * back to. Ids don't change: a 2-layer id is the same in both schemes.
+   * Idempotent; runs in one transaction.
+   */
+  addComboLayers() {
+    const NAME = "2026-11-combo-layers";
+    if (Migrations.hasRun(NAME)) return { uploads: 0, pieces: 0 };
+    const counts = { uploads: 0, pieces: 0 };
+    const run = db.transaction(() => {
+      const hasColumn = db
+        .prepare("PRAGMA table_info(uploads)")
+        .all()
+        .some((column) => column.name === "layers_json");
+      if (!hasColumn) db.exec("ALTER TABLE uploads ADD COLUMN layers_json TEXT");
+      const setLayers = db.prepare("UPDATE uploads SET layers_json = ? WHERE id = ?");
+      for (const row of db.prepare("SELECT * FROM uploads WHERE layers_json IS NULL").all()) {
+        setLayers.run(j(layersFromUploadRow(row)), row.id);
+        counts.uploads++;
+      }
+      const setGlazes = db.prepare("UPDATE pieces SET glazes_json = ? WHERE id = ?");
+      for (const row of db.prepare("SELECT id, glazes_json FROM pieces").all()) {
+        const glazes = p(row.glazes_json, []);
+        if (!Array.isArray(glazes) || glazes.length === 0) continue;
+        if (glazes.every((g) => Array.isArray(g?.layers))) continue;
+        setGlazes.run(j(glazes.map(normalizePlanRow)), row.id);
+        counts.pieces++;
+      }
+      Migrations.markRun(NAME);
+    });
+    run();
+    return counts;
   },
   addResourceMemberStatusColumn() {
     const NAME = "2026-09-resource-member-invitations";

@@ -6,11 +6,15 @@
  *    latest app shell; the cached shell is only used as an offline fallback.
  *  - Same-origin static assets (content-hashed JS/CSS, icons) are cache-first
  *    — their filenames change on every deploy, so cached copies never go stale.
- *  - API, uploads and cross-origin (CDN, Firebase) requests are never touched.
+ *  - API, uploads, the /design/* switch and cross-origin (CDN, Firebase)
+ *    requests are never touched.
  *
  * Registered from src/main.tsx in production only.
  */
-const CACHE = "glaze-shell-v1";
+// Bumped when unhashed shell assets change (v4: typographic icons replace the Glaze mark).
+// "new" names this design's cache apart from the classic build's
+// ("glaze-classic-shell-v1"); whichever worker activates deletes the other's.
+const CACHE = "glaze-new-shell-v4";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
@@ -48,6 +52,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return; // CDN images, Firebase, etc.
   if (
     url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/design/") ||
     url.pathname.startsWith("/uploads/")
   ) {
     return; // never cache dynamic API responses or user uploads

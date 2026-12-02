@@ -1,10 +1,28 @@
 /**
  * Admin Page
- * Admin-only features: generate invite codes, manage users
+ * Admin-only features: invite codes (built like Accounts' invite links: who
+ * redeemed a code is a person row under it) and the People list.
  */
 
 import { useState, useEffect } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import {
+  Avatar,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  Ledger,
+  Notice,
+  PageHeader,
+  Panel,
+  RedeemerList,
+  formatDate,
+  useCopy,
+  useToast,
+  type LedgerItem,
+  useLoadingGate,
+} from "@tatious/ui";
+import { AddIcon, AdministratorIcon, CopyIcon, DeleteIcon, RevokeAdminIcon, RevokeIcon } from "@tatious/icons";
 import { useAuth } from "../hooks/useAuth";
 import {
   createInviteCode as createInviteCodeApi,
@@ -15,21 +33,53 @@ import {
   updateUserRole,
 } from "../api/adminApi";
 import { PageLayout } from "../components/PageLayout";
-import { Alert } from "../components/Alert";
 import type { InviteCode, Profile } from "../types/firestore";
+import { PageSkeleton } from "../components/PageSkeleton";
+import { describeFailure } from "../lib/failure";
+
+const userName = (user: Profile) => user.display_name || "Unnamed";
+const inviteLink = (code: string) => `${window.location.origin}/signup?code=${code}`;
+
+/** Copy link confirms on the button itself: ✓ "Link copied" (x-patterns-02). */
+function CopyLinkButton({ code }: { code: string }) {
+  const copy = useCopy();
+  const toast = useToast();
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      done={copy.done}
+      doneLabel="Link copied"
+      onClick={() => {
+        void copy.copy(inviteLink(code)).then((copied) => {
+          if (!copied) toast({ tone: "danger", message: "Link not copied. Select the code and copy it instead." });
+        });
+      }}
+    >
+      <CopyIcon aria-hidden="true" />
+      Copy link
+    </Button>
+  );
+}
 
 export function AdminPage() {
-  const { isAdmin, isLoading: authLoading } = useAuth();
+  const { user: currentUser, isAdmin, isLoading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
   const [inviteCodes, setInviteCodes] = useState<InviteCode[]>([]);
   const [users, setUsers] = useState<Profile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorTitle, setErrorTitle] = useState("Admin data not loaded");
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
   const [isDeletingUser, setIsDeletingUser] = useState(false);
   const [confirmRevokeCodeId, setConfirmRevokeCodeId] = useState<string | null>(null);
   const [isRevokingCode, setIsRevokingCode] = useState(false);
+  // Role changes confirm first: they change what someone can do.
+  const [confirmRoleUserId, setConfirmRoleUserId] = useState<string | null>(null);
+  const [isChangingRole, setIsChangingRole] = useState(false);
 
   // Redirect if not admin
   useEffect(() => {
@@ -56,7 +106,7 @@ export function AdminPage() {
         const profiles = await listUsers();
         setUsers(profiles);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load data");
+        setError(describeFailure(err, "Check your connection, then reload the page."));
       } finally {
         setIsLoading(false);
       }
@@ -79,29 +129,56 @@ export function AdminPage() {
 
       const newCode = await createInviteCodeApi(code);
       setInviteCodes((prev) => [newCode, ...prev]);
+      // Offer the link straight away. Writing to the clipboard needs a press,
+      // so the copy happens on the toast's action.
+      toast({
+        message: `Invite code ${newCode.code} created`,
+        action: { label: "Copy link", onAction: () => copyInviteLink(newCode.code) },
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate code");
+      setError(describeFailure(err));
+      setErrorTitle("Code not generated");
     } finally {
       setIsGenerating(false);
     }
   };
 
-  // Copy invite link to clipboard
+  // From a toast or a ⋯ menu row, whose surface closes: a toast confirms.
   const copyInviteLink = (code: string) => {
-    const url = `${window.location.origin}/signup?code=${code}`;
-    navigator.clipboard.writeText(url);
+    navigator.clipboard.writeText(inviteLink(code)).then(
+      () => toast({ message: "Link copied" }),
+      () => toast({ message: "Link not copied. Select the code and copy it instead.", tone: "danger" }),
+    );
   };
 
-  // Toggle admin status
-  const toggleAdmin = async (userId: string, currentRole: string) => {
-    const newRole = currentRole === "admin" ? "user" : "admin";
+  const copyInviteCode = (code: string) => {
+    navigator.clipboard.writeText(code).then(
+      () => toast({ message: "Code copied" }),
+      () => toast({ message: "Code not copied. Select it and copy it instead.", tone: "danger" }),
+    );
+  };
+
+  // Toggle admin status (after the confirm)
+  const toggleAdmin = async (target: Profile) => {
+    const newRole = target.role === "admin" ? "user" : "admin";
+    setIsChangingRole(true);
+    setError(null);
     try {
-      await updateUserRole(userId, newRole);
+      await updateUserRole(target.id, newRole);
       setUsers((prev) =>
-        prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)),
+        prev.map((u) => (u.id === target.id ? { ...u, role: newRole } : u)),
       );
+      setConfirmRoleUserId(null);
+      toast({
+        message:
+          newRole === "admin"
+            ? `${userName(target)} is now an admin`
+            : `${userName(target)} is no longer an admin`,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update role");
+      setError(describeFailure(err));
+    } finally {
+      setIsChangingRole(false);
     }
   };
 
@@ -114,7 +191,7 @@ export function AdminPage() {
       setUsers((prev) => prev.filter((u) => u.id !== userId));
       setConfirmDeleteUserId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete user");
+      setError(describeFailure(err));
     } finally {
       setIsDeletingUser(false);
     }
@@ -129,19 +206,17 @@ export function AdminPage() {
       setInviteCodes((prev) => prev.filter((c) => c.id !== codeId));
       setConfirmRevokeCodeId(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to revoke code");
+      setError(describeFailure(err));
     } finally {
       setIsRevokingCode(false);
     }
   };
 
-  if (authLoading || isLoading) {
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(authLoading || isLoading);
+  if (pageGate.holding || authLoading || isLoading) {
     return (
-      <PageLayout maxWidth="4xl" padY="8">
-        <div className="text-center text-clay-600 dark:text-clay-400">
-          Loading...
-        </div>
-      </PageLayout>
+      <PageSkeleton maxWidth="7xl" title="Admin dashboard" label="Loading admin dashboard" />
     );
   }
 
@@ -149,195 +224,206 @@ export function AdminPage() {
     return null;
   }
 
-  return (
-    <PageLayout maxWidth="4xl" padY="8">
-      <h1 className="text-2xl font-bold text-clay-800 dark:text-clay-200 mb-8">
-        Admin Dashboard
-      </h1>
+  // One grammar with Accounts' invite links: no state pills; a used code
+  // shows who joined with it as a person row.
+  const codeItems: LedgerItem[] = inviteCodes.map((code) => {
+    const redeemer = code.redeemed_by;
+    return {
+      id: code.id,
+      title: <span className="account-code">{code.code}</span>,
+      textValue: `Invite code ${code.code}`,
+      meta: `Created ${formatDate(code.created_at)}`,
+      // The row's job is sharing its link; the rest live in its ⋯ menu.
+      primaryAction: code.used_by ? undefined : <CopyLinkButton code={code.code} />,
+      menuDescription: `Invite code · Created ${formatDate(code.created_at)}`,
+      rowActions: code.used_by
+        ? undefined
+        : [
+            {
+              id: "copy-code",
+              label: "Copy code",
+              icon: <CopyIcon aria-hidden="true" />,
+              onSelect: () => copyInviteCode(code.code),
+            },
+            {
+              id: "revoke",
+              label: "Revoke code…",
+              icon: <RevokeIcon aria-hidden="true" />,
+              tone: "danger",
+              onSelect: () => setConfirmRevokeCodeId(code.id),
+            },
+          ],
+      below: redeemer ? (
+        <RedeemerList
+          ariaLabel={`Joined with ${code.code}`}
+          people={[
+            {
+              id: redeemer.uid,
+              name: redeemer.name,
+              email: redeemer.email,
+              at: code.used_at ?? code.created_at,
+              removed: !redeemer.exists,
+              href: redeemer.exists ? `/user/${redeemer.uid}` : undefined,
+              onSelect: redeemer.exists ? () => navigate(`/user/${redeemer.uid}`) : undefined,
+            },
+          ]}
+        />
+      ) : undefined,
+    };
+  });
 
-      {error && (
-        <Alert className="mb-6">{error}</Alert>
+  const isSelf = (user: Profile) => user.id === currentUser?.uid;
+
+  const userActions = (user: Profile) => [
+    {
+      id: "role",
+      label: user.role === "admin" ? "Remove admin…" : "Make admin…",
+      icon:
+        user.role === "admin" ? (
+          <RevokeAdminIcon aria-hidden="true" />
+        ) : (
+          <AdministratorIcon aria-hidden="true" />
+        ),
+      disabled: isSelf(user),
+      description: isSelf(user) ? "You can't remove your own admin role" : undefined,
+      onSelect: () => setConfirmRoleUserId(user.id),
+    },
+    {
+      id: "delete",
+      label: "Delete user…",
+      icon: <DeleteIcon aria-hidden="true" />,
+      tone: "danger" as const,
+      disabled: isSelf(user),
+      description: isSelf(user) ? "Delete your own account in Account settings" : undefined,
+      onSelect: () => setConfirmDeleteUserId(user.id),
+    },
+  ];
+
+  // People as person rows, like Accounts' People: the role is printed only
+  // when it's the exception (Admin).
+  const userItems: LedgerItem[] = users.map((user) => ({
+    id: user.id,
+    leading: <Avatar name={userName(user)} src={user.photo_data_url ?? undefined} size="sm" />,
+    title: userName(user),
+    textValue: userName(user),
+    meta: [user.email, user.role === "admin" && "Admin", `Joined ${formatDate(user.created_at)}`]
+      .filter(Boolean)
+      .join(" · "),
+    menuDescription: `${user.role === "admin" ? "Admin" : "Member"} · Joined ${formatDate(user.created_at)}`,
+    href: `/user/${user.id}`,
+    onSelect: () => navigate(`/user/${user.id}`),
+    rowActions: userActions(user),
+  }));
+
+  const revokingCode = inviteCodes.find((c) => c.id === confirmRevokeCodeId);
+  const deletingUser = users.find((u) => u.id === confirmDeleteUserId);
+  const roleUser = users.find((u) => u.id === confirmRoleUserId);
+
+  return (
+    <PageLayout maxWidth="7xl" className={pageGate.settle ? "gl-page-arrive" : undefined}>
+      <PageHeader eyebrow="Admin" title="Admin dashboard" />
+
+      {error && !confirmDeleteUserId && !confirmRevokeCodeId && !confirmRoleUserId && (
+        <Notice tone="danger" title={errorTitle}>{error}</Notice>
       )}
 
-      {/* Invite Codes Section */}
-      <section className="mb-10">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-clay-700 dark:text-clay-300">
-            Invite Codes
-          </h2>
-          <button
+      <Panel
+        title="Invite codes"
+        flush={inviteCodes.length > 0}
+        actions={
+          <Button
+            type="button"
+            size="sm"
             onClick={generateInviteCode}
-            disabled={isGenerating}
-            className="px-4 py-2 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 text-white font-medium text-sm transition-colors disabled:opacity-50"
+            loading={isGenerating}
+            loadingLabel={<><AddIcon aria-hidden="true" />Generating…</>}
           >
-            {isGenerating ? "Generating..." : "Generate New Code"}
-          </button>
-        </div>
+            <AddIcon aria-hidden="true" />
+            Generate code
+          </Button>
+        }
+      >
+        {inviteCodes.length === 0 ? (
+          <EmptyState
+            title="No invite codes yet"
+            description="Generate one to invite users."
+          />
+        ) : (
+          <Ledger ariaLabel="Invite codes" items={codeItems} />
+        )}
+      </Panel>
 
-        <div className="bg-white dark:bg-earth-800 rounded-xl border-2 border-clay-200 dark:border-earth-600 overflow-hidden">
-          <div className="divide-y divide-clay-200 dark:divide-earth-600">
-            {inviteCodes.map((code) => (
-              <div key={code.id} className="px-4 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="font-mono text-sm text-clay-800 dark:text-clay-200 truncate">
-                      {code.code}
-                    </span>
-                    {code.used_by ? (
-                      <span className="shrink-0 inline-block px-2 py-0.5 text-xs font-medium bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-400 rounded">
-                        Used
-                      </span>
-                    ) : (
-                      <span className="shrink-0 inline-block px-2 py-0.5 text-xs font-medium bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 rounded">
-                        Available
-                      </span>
-                    )}
-                  </div>
-                  <span className="shrink-0 text-xs text-clay-500 dark:text-clay-400">
-                    {new Date(code.created_at).toLocaleDateString()}
-                  </span>
-                </div>
+      <Panel title={`People · ${users.length}`} flush={users.length > 0}>
+        {users.length === 0 ? (
+          <EmptyState title="No people yet" />
+        ) : (
+          <Ledger ariaLabel="People" items={userItems} />
+        )}
+      </Panel>
 
-                {!code.used_by && (
-                  <div className="mt-2 flex items-center gap-3">
-                    {confirmRevokeCodeId === code.id ? (
-                      <>
-                        <span className="text-xs text-clay-600 dark:text-clay-400">Revoke this code?</span>
-                        <button
-                          onClick={() => revokeInviteCode(code.id)}
-                          disabled={isRevokingCode}
-                          className="text-sm text-red-600 dark:text-red-400 hover:underline disabled:opacity-50"
-                        >
-                          {isRevokingCode ? "Revoking…" : "Yes, Revoke"}
-                        </button>
-                        <button
-                          onClick={() => setConfirmRevokeCodeId(null)}
-                          className="text-sm text-clay-500 dark:text-clay-400 hover:underline"
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          onClick={() => copyInviteLink(code.code)}
-                          className="text-sm text-terracotta-600 dark:text-terracotta-400 hover:underline"
-                        >
-                          Copy Link
-                        </button>
-                        <button
-                          onClick={() => setConfirmRevokeCodeId(code.id)}
-                          className="text-sm text-clay-500 dark:text-clay-400 hover:underline"
-                          title="Revoke code"
-                        >
-                          ✕
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-            {inviteCodes.length === 0 && (
-              <div className="px-4 py-8 text-center text-clay-500 dark:text-clay-500 text-sm">
-                No invite codes yet. Generate one to invite users.
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
+      <ConfirmDialog
+        open={confirmRevokeCodeId !== null}
+        tone="danger"
+        title="Revoke this code?"
+        description={`${revokingCode?.code ?? "This code"} will no longer work for signing up.`}
+        confirmLabel="Revoke code"
+        busy={isRevokingCode}
+        busyLabel="Revoking…"
+        onConfirm={() => {
+          if (confirmRevokeCodeId) void revokeInviteCode(confirmRevokeCodeId);
+        }}
+        onCancel={() => {
+          setConfirmRevokeCodeId(null);
+          setError(null);
+        }}
+      >
+        {error ? <Notice tone="danger" title="Code not revoked">{error}</Notice> : undefined}
+      </ConfirmDialog>
 
-      {/* Users Section */}
-      <section>
-        <h2 className="text-lg font-semibold text-clay-700 dark:text-clay-300 mb-4">
-          Users ({users.length})
-        </h2>
+      <ConfirmDialog
+        open={confirmRoleUserId !== null}
+        title={
+          roleUser?.role === "admin"
+            ? `Remove ${userName(roleUser)} as an admin?`
+            : `Make ${roleUser ? userName(roleUser) : "this user"} an admin?`
+        }
+        description={
+          roleUser?.role === "admin"
+            ? "They keep their account but can no longer invite people or manage users."
+            : "Admins can invite people, change roles, manage the studio inventory and delete accounts."
+        }
+        confirmLabel={roleUser?.role === "admin" ? "Remove admin" : "Make admin"}
+        busy={isChangingRole}
+        busyLabel={roleUser?.role === "admin" ? "Removing…" : "Saving…"}
+        onConfirm={() => {
+          if (roleUser) void toggleAdmin(roleUser);
+        }}
+        onCancel={() => {
+          setConfirmRoleUserId(null);
+          setError(null);
+        }}
+      >
+        {error ? <Notice tone="danger" title="Role not changed">{error}</Notice> : undefined}
+      </ConfirmDialog>
 
-        <div className="bg-white dark:bg-earth-800 rounded-xl border-2 border-clay-200 dark:border-earth-600 overflow-hidden">
-          {/* Header row — hidden on mobile, shown on sm+ */}
-          <div className="hidden sm:grid sm:grid-cols-[1fr_auto_auto_auto] gap-4 px-4 py-3 bg-clay-50 dark:bg-earth-700 border-b border-clay-200 dark:border-earth-600">
-            <span className="text-sm font-medium text-clay-600 dark:text-clay-400">User</span>
-            <span className="text-sm font-medium text-clay-600 dark:text-clay-400">Role</span>
-            <span className="text-sm font-medium text-clay-600 dark:text-clay-400">Joined</span>
-            <span className="text-sm font-medium text-clay-600 dark:text-clay-400 text-right">Actions</span>
-          </div>
-
-          <div className="divide-y divide-clay-200 dark:divide-earth-600">
-            {users.map((user) => (
-              <div key={user.id} className="px-4 py-3">
-                {/* Mobile layout: stacked */}
-                <div className="flex items-start justify-between gap-3">
-                  <Link to={`/user/${user.id}`} className="min-w-0 hover:opacity-80">
-                    <div className="text-sm font-medium text-clay-800 dark:text-clay-200 truncate">
-                      {user.display_name || "Unnamed"}
-                    </div>
-                    <div className="text-xs text-clay-500 dark:text-clay-400 font-mono">
-                      {user.id.slice(0, 8)}...
-                    </div>
-                  </Link>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`inline-block px-2 py-0.5 text-xs font-medium rounded ${
-                        user.role === "admin"
-                          ? "bg-terracotta-100 dark:bg-terracotta-900/30 text-terracotta-700 dark:text-terracotta-300"
-                          : "bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-400"
-                      }`}
-                    >
-                      {user.role}
-                    </span>
-                    <span className="text-xs text-clay-500 dark:text-clay-400 whitespace-nowrap">
-                      {new Date(user.created_at).toLocaleDateString()}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Action buttons */}
-                <div className="mt-2 flex items-center gap-3">
-                  {confirmDeleteUserId === user.id ? (
-                    <>
-                      <span className="text-xs text-clay-600 dark:text-clay-400">Delete this user?</span>
-                      <button
-                        onClick={() => deleteUser(user.id)}
-                        disabled={isDeletingUser}
-                        className="text-sm text-red-600 dark:text-red-400 hover:underline disabled:opacity-50"
-                      >
-                        {isDeletingUser ? "Deleting…" : "Yes, Delete"}
-                      </button>
-                      <button
-                        onClick={() => setConfirmDeleteUserId(null)}
-                        className="text-sm text-clay-500 dark:text-clay-400 hover:underline"
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        onClick={() => toggleAdmin(user.id, user.role)}
-                        className="text-sm text-terracotta-600 dark:text-terracotta-400 hover:underline"
-                      >
-                        {user.role === "admin" ? "Remove Admin" : "Make Admin"}
-                      </button>
-                      <button
-                        onClick={() => setConfirmDeleteUserId(user.id)}
-                        className="text-sm text-red-500 dark:text-red-400 hover:underline"
-                      >
-                        Delete
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            ))}
-            {users.length === 0 && (
-              <div className="px-4 py-8 text-center text-clay-500 dark:text-clay-500 text-sm">
-                No users yet.
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
+      <ConfirmDialog
+        open={confirmDeleteUserId !== null}
+        tone="danger"
+        title="Delete this user?"
+        description={`${deletingUser ? userName(deletingUser) : "This user"}’s account and data are permanently deleted.`}
+        confirmLabel="Delete user"
+        busy={isDeletingUser}
+        busyLabel="Deleting…"
+        onConfirm={() => {
+          if (confirmDeleteUserId) void deleteUser(confirmDeleteUserId);
+        }}
+        onCancel={() => {
+          setConfirmDeleteUserId(null);
+          setError(null);
+        }}
+      >
+        {error ? <Notice tone="danger" title="User not deleted">{error}</Notice> : undefined}
+      </ConfirmDialog>
     </PageLayout>
   );
 }

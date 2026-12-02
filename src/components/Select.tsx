@@ -1,18 +1,18 @@
 /**
- * `<Select>` — convenience wrapper around `<Combobox>` that takes
- * `<option>` children (matching the native `<select>` API) so callers can
- * keep their existing JSX shape. Renders as an anchored popover on
- * desktop, a slide sheet on mobile, a centered modal on landscape phones
- * — all via the shared `PickerSurface` plumbing inside `Combobox`. Used
- * for short option lists (coats counts, etc.); reach for `<Combobox>`
- * directly when you need search, grouping, or rich row rendering.
+ * `<Select>` — `<option>` children (matching the native `<select>` API)
+ * rendered by the design system's `ChoiceSelect`: an anchored menu on
+ * desktop, a bottom sheet on phones, a centred dialog on short screens and
+ * touch tablets, with keyboard navigation and typeahead. With a `label` it is
+ * the system's labelled picker (label inside the 64px box); without one it is
+ * a compact trigger named by `ariaLabel`. Reach for `<Combobox>` when you need
+ * thumbnails, multi-select, or richer rows.
  *
  * Search is off by default since the option lists here are short
  * (typically 5 numeric choices); pass `searchable` to opt back in.
  */
 
 import { Children, isValidElement, type OptionHTMLAttributes, type ReactNode } from "react";
-import { Combobox } from "./Combobox";
+import { ChoiceSelect, type ChoiceOption } from "@tatious/ui";
 
 type Tone = "sage" | "terracotta";
 
@@ -20,29 +20,27 @@ interface SelectProps {
   children: ReactNode;
   value: string;
   onChange: (e: { target: { value: string } }) => void;
-  /** Visible field label rendered above the trigger. */
+  /** Visible field label, inside the box. */
   label?: string;
   /** Falls back here when there is no `label`. */
   ariaLabel?: string;
+  /** Same as `ariaLabel`, for callers using the native attribute name. */
+  "aria-label"?: string;
   /** Shown in the trigger when nothing is selected. */
   placeholder?: string;
   /** Stretch the trigger to fill its container. */
   fullWidth?: boolean;
-  /** Surface tone for the focus ring + chevron. */
+  /** Kept for compatibility; the system picker has one look. */
   tone?: Tone;
   /** Show a search input in the panel header. Default false. */
   searchable?: boolean;
-  /** Extra classes for the trigger. */
+  /** Extra (layout) classes for the field wrapper. */
   className?: string;
-  /** DOM id used by an external `<label htmlFor>`. */
+  /** DOM id for the trigger. */
   id?: string;
-  /** Optional `<title>` tooltip on the trigger wrapper. */
+  /** Optional `<title>` tooltip on the wrapper. */
   title?: string;
-}
-
-interface Item {
-  id: string;
-  label: string;
+  disabled?: boolean;
 }
 
 type OptionChildProps = OptionHTMLAttributes<HTMLOptionElement> & {
@@ -61,21 +59,20 @@ function childToText(node: ReactNode): string {
 }
 
 // Flatten `<option>` (and `<optgroup><option>...</optgroup>`) children
-// into a list the Combobox can consume. We only need value + label here —
-// any other native-`<option>` semantics aren't supported.
-function extractOptions(children: ReactNode): Item[] {
-  const items: Item[] = [];
+// into picker options; an optgroup's label becomes the option group.
+function extractOptions(children: ReactNode, group?: string): ChoiceOption<string>[] {
+  const items: ChoiceOption<string>[] = [];
   Children.forEach(children, (child) => {
-    if (!isValidElement<OptionChildProps>(child)) return;
+    if (!isValidElement<OptionChildProps & { label?: string }>(child)) return;
     if (child.type === "optgroup") {
-      items.push(...extractOptions(child.props.children));
+      items.push(...extractOptions(child.props.children, child.props.label));
       return;
     }
     if (child.type === "option") {
       const props = child.props;
       const value = String(props.value ?? "");
       const label = childToText(props.children) || value;
-      items.push({ id: value, label });
+      items.push({ value, label, disabled: props.disabled, group });
     }
   });
   return items;
@@ -87,50 +84,35 @@ export function Select({
   onChange,
   label,
   ariaLabel,
+  "aria-label": nativeAriaLabel,
   placeholder = "Select…",
   fullWidth = false,
-  tone = "sage",
+  tone: _tone,
   searchable = false,
   className,
   id,
   title,
+  disabled,
 }: SelectProps) {
-  const items = extractOptions(children);
+  void _tone;
+  const options = extractOptions(children);
+  const name = ariaLabel ?? nativeAriaLabel ?? label ?? title ?? "Select";
+  const selected = value && options.some((option) => option.value === value) ? value : null;
   return (
-    <div title={title}>
-      <Combobox<Item>
-        items={items}
-        value={value || null}
-        onChange={(next) => {
-          const v = typeof next === "string" ? next : "";
-          onChange({ target: { value: v } });
-        }}
-        getLabel={(item) => item.label}
-        getSearchHaystack={(item) => item.label}
-        mode="single"
-        placeholder={placeholder}
-        fullWidth={fullWidth}
-        tone={tone}
-        searchable={searchable}
+    <div
+      title={title}
+      className={`${fullWidth ? "w-full" : "inline-block"} ${className ?? ""}`.trim()}
+    >
+      <ChoiceSelect<string>
         id={id}
         label={label}
-        ariaLabel={ariaLabel}
-        triggerClassName={className}
-        // `!max-h-fit` overrides the bottom sheet's default `max-h-[85dvh]`
-        // so a short option list (typically 5 rows) gets a compact sheet
-        // sized to its content rather than a near-full-screen takeover.
-        // Tailwind's `!` prefix forces the rule's specificity to win even
-        // though it sits later in the className concat.
-        panelClassName="!max-h-fit"
-        // Use the muted picker-family color for the selected value so a
-        // <Select> reads alongside <Combobox> placeholders (e.g. the
-        // Glaze Plan add-row's coats next to the glaze picker) without
-        // popping in a different weight/tone.
-        renderTriggerValue={(selected) => (
-          <span className="truncate text-sm text-clay-500 dark:text-clay-400">
-            {selected[0]?.label}
-          </span>
-        )}
+        ariaLabel={name}
+        value={selected}
+        options={options}
+        placeholder={placeholder}
+        searchable={searchable}
+        disabled={disabled}
+        onValueChange={(next) => onChange({ target: { value: next } })}
       />
     </div>
   );

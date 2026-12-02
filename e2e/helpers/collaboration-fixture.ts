@@ -131,7 +131,7 @@ export async function signIn(page: Page, user: TestUser) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(user.email);
   await page.getByRole("textbox", { name: "Password", exact: true }).fill(user.password);
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/glazes$/);
 }
 

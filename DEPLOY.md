@@ -108,6 +108,8 @@ rm -rf deploy_pkg deploy.zip
 mkdir deploy_pkg
 
 cp -r dist deploy_pkg/
+# Classic design (README "Design switch"); build it first with npm run build:classic
+[ -f dist-classic/index.html ] && cp -r dist-classic deploy_pkg/
 cp -r server deploy_pkg/
 cp package.json package-lock.json deploy_pkg/
 
@@ -116,8 +118,8 @@ rm -f deploy_pkg/server/firebase-service-account.json
 rm -f deploy_pkg/server/.env
 rm -rf deploy_pkg/server/data
 
-# CRITICAL: strip frontend-only scripts and @tatious/ui from the PACKAGE's
-# package.json. The built SPA already contains the shared UI; Azure only installs
+# CRITICAL: strip frontend-only scripts, @tatious/ui and @tatious/icons from the
+# PACKAGE's package.json. The built SPA already contains the shared UI and icons; Azure only installs
 # server runtime dependencies. Reconcile the copied, tested lock after trimming.
 # With SCM_DO_BUILD_DURING_DEPLOYMENT=true, Oryx runs `npm run build` on the
 # server if a `build` script exists. That script is `tsc -b && vite build`, but
@@ -126,8 +128,8 @@ rm -rf deploy_pkg/server/data
 # built dist/ locally (with the VITE_FIREBASE_* vars baked in), so Azure must
 # NOT rebuild the frontend — it only needs `npm install` to compile
 # better-sqlite3 for Linux. Removing the scripts makes Oryx skip the build.
-node -e 'const fs=require("fs"),f="deploy_pkg/package.json",p=JSON.parse(fs.readFileSync(f));for(const k of ["build","build:prod","copy-static"])delete p.scripts[k];delete p.dependencies["@tatious/ui"];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
-node -e 'const fs=require("fs"),f="deploy_pkg/package-lock.json",p=JSON.parse(fs.readFileSync(f));delete p.packages?.["../common/TatiousUI"];delete p.packages?.["node_modules/@tatious/ui"];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
+node -e 'const fs=require("fs"),f="deploy_pkg/package.json",p=JSON.parse(fs.readFileSync(f));for(const k of ["build","build:prod","copy-static"])delete p.scripts[k];delete p.dependencies["@tatious/ui"];delete p.dependencies["@tatious/icons"];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
+node -e 'const fs=require("fs"),f="deploy_pkg/package-lock.json",p=JSON.parse(fs.readFileSync(f));delete p.packages?.["../common/TatiousUI"];delete p.packages?.["node_modules/@tatious/ui"];delete p.packages?.["../common/TatiousIcons"];delete p.packages?.["node_modules/@tatious/icons"];fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
 (cd deploy_pkg && npm install --package-lock-only --omit=dev --ignore-scripts)
 
 cd deploy_pkg && zip -rq ../deploy.zip . && cd ..

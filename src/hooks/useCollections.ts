@@ -21,7 +21,7 @@ export function useCollections() {
   const { user } = useAuth();
   return useQuery({
     queryKey: queryKeys.collections(user?.uid),
-    queryFn: () => getCollections(user?.uid),
+    queryFn: () => getCollections(user?.uid, { throwOnError: true }),
   });
 }
 

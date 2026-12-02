@@ -52,6 +52,9 @@ function parseAddTo(raw: string | null): PinnedTarget | null {
  */
 export class SelectionStore {
   private set = new Set<string>();
+  /** Items already in the pinned target: shown as "In <name>", never picked again. */
+  private locked: ReadonlySet<string> = new Set();
+  private lockedName = "";
   private snapshot: ReadonlySet<string> = new Set();
   private keyListeners = new Map<string, Set<() => void>>();
   private globalListeners = new Set<() => void>();
@@ -62,7 +65,25 @@ export class SelectionStore {
 
   getSnapshot = (): ReadonlySet<string> => this.snapshot;
 
+  isLocked(key: string): boolean {
+    return this.locked.has(key);
+  }
+
+  /** The pinned target's name, for the "In <name>" mark. */
+  getLockedName = (): string => this.lockedName;
+
+  /** Marks the keys already in the pinned target (and drops them from the selection). */
+  setLocked = (keys: Iterable<string>, name: string): void => {
+    const next = new Set(keys);
+    const changed = new Set([...this.locked, ...next]);
+    this.locked = next;
+    this.lockedName = name;
+    for (const key of next) this.set.delete(key);
+    this.commit(Array.from(changed));
+  };
+
   toggle = (key: string): void => {
+    if (this.locked.has(key)) return;
     if (this.set.has(key)) this.set.delete(key);
     else this.set.add(key);
     this.commit([key]);
@@ -184,6 +205,22 @@ export function useIsSelected(store: SelectionStore, key: string): boolean {
     [store, key],
   );
   const getSnapshot = useCallback(() => store.has(key), [store, key]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * One card's select-mode state: picked, not picked, or already "in" the
+ * pinned target (not pickable). Re-renders only when that key changes.
+ */
+export function useSelectionState(store: SelectionStore, key: string): "selected" | "off" | "in" {
+  const subscribe = useCallback(
+    (listener: () => void) => store.subscribeKey(key, listener),
+    [store, key],
+  );
+  const getSnapshot = useCallback(
+    () => (store.isLocked(key) ? "in" : store.has(key) ? "selected" : "off"),
+    [store, key],
+  );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 

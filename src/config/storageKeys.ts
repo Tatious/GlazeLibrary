@@ -26,7 +26,6 @@ export const STORAGE_KEYS = {
 
   // Session-scoped (sessionStorage).
   DISCOVER_UNSAVED_SESSION: "unsavedDiscoverSession",
-  FILTER_EXPANDED: "glaze-library-filter-expanded",
   EXPLORE_EXPANDED_GLAZE: "explore-expanded-glaze",
   LOGIN_REDIRECT: "loginRedirect",
 } as const;

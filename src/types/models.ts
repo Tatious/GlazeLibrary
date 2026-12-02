@@ -60,8 +60,8 @@ export interface Glaze {
 export type GlazeSource = "amaco" | "seattle-pottery" | "user" | "other";
 
 /**
- * Glaze layer in a combination (v3.0)
- * Coats are now stored per-entry, not per-layer
+ * One glaze layer in a combination. Coats are stored per entry
+ * (`CombinationEntry.coats`), since each test can use different coats.
  */
 export interface GlazeLayer {
   glazeId: string; // Reference to Glaze.id
@@ -72,15 +72,22 @@ export interface GlazeLayer {
 
 /**
  * A single entry/submission for a glaze combination
- * Multiple users can submit entries for the same glaze pair
+ * Multiple users can submit entries for the same layered glazes
  */
 export interface CombinationEntry {
   id: string; // e.g., "ccc05e363b33"
   userId?: string; // User ID of submitter (for user-submitted entries)
   submittedBy: string;
   isOfficial: boolean; // Official manufacturer test vs community
-  topCoats: number;
-  bottomCoats: number;
+  /**
+   * Coats per layer, aligned with `GlazeCombination.layers` (application
+   * order, base first); null where the source didn't say.
+   */
+  coats: (number | null)[];
+  /** @deprecated Two-layer source data; read `coats` (filled by normalizeCombination). */
+  topCoats?: number;
+  /** @deprecated Two-layer source data; read `coats`. */
+  bottomCoats?: number;
   clayBody: string | null; // Clay type or null if N/A
   cone: string; // Firing cone, e.g., "6"
   notes?: string | null; // User notes
@@ -89,16 +96,24 @@ export interface CombinationEntry {
 }
 
 /**
- * A combination of two glazes layered together (v3.0 multi-entry structure)
- * Contains multiple entries/submissions from different users
+ * Glazes layered together: two or more layers (up to MAX_LAYERS in
+ * src/lib/comboLayers.ts), with entries/submissions from different users.
+ * Its identity is the ordered layer list (see `comboIdForGlazes`).
  */
 export interface GlazeCombination {
-  id: string; // e.g., "amaco-pc30-over-pc47"
+  id: string; // e.g., "amaco-pc-30-over-pc-47", "amaco-c-01-over-pc-20-over-c-47"
   source?: GlazeSource;
   displayName?: string; // e.g., "PC-30 Temmoku over PC-47 Emerald Falls"
 
-  topGlaze: GlazeLayer;
-  bottomGlaze: GlazeLayer;
+  /**
+   * The layers in order of application: `layers[0]` goes on first (the
+   * base), the last one on top. Names read the other way, top first.
+   */
+  layers: GlazeLayer[];
+  /** @deprecated Two-layer source data (combinations.json v3); read `layers`. */
+  topGlaze?: GlazeLayer;
+  /** @deprecated Two-layer source data; read `layers`. */
+  bottomGlaze?: GlazeLayer;
 
   entries: CombinationEntry[]; // All submissions for this combination
 
@@ -181,12 +196,14 @@ export interface CombinationsIndexResponse {
 
 export interface CombinationFilters {
   search?: string;
+  /** The glaze on top (the last layer applied). */
   topGlazeId?: string;
+  /** The base glaze (the first layer applied). */
   bottomGlazeId?: string;
   cone?: string;
   tags?: string[];
   source?: GlazeSource;
-  // "owned" = studio owns both glazes; "unowned" = at least one not owned;
+  // "owned" = studio owns every layer's glaze; "unowned" = at least one not owned;
   // undefined = no ownership filter (all combos). Mirrors the 3-way segmented
   // control on the Glazes page so both surfaces speak the same language.
   ownership?: "owned" | "unowned";
@@ -270,17 +287,27 @@ export interface UserSummary {
 
 export interface PieceStageRecord {
   stage: PieceStage;
-  date: string;
+  /** null when the stage was marked done without a date (a piece logged later on). */
+  date: string | null;
   photos: string[];
   notes?: string | null;
 }
 
+/** One layer of a plan row or a shared result: a glaze and its coats. */
+export interface PlanLayer {
+  glazeId: string;
+  coats?: number;
+}
+
+/**
+ * One row of a piece's glaze plan: a single glaze, or glazes layered in the
+ * order they're applied (`layers[0]` first, the base; the last on top).
+ * Older rows stored `glazeId`/`coats` (base) and `overGlazeId`/`overCoats`;
+ * the server mirrors those for older clients, and `normalizePlanRow` reads them.
+ */
 export interface PieceGlaze {
   label?: string;        // application zone, e.g. "Inside", "Outside", "Rim"
-  glazeId: string;       // base / single glaze
-  coats?: number;
-  overGlazeId?: string;  // second glaze applied on top of the base
-  overCoats?: number;
+  layers: PlanLayer[];
   notes?: string | null; // optional application details for this plan entry
 }
 

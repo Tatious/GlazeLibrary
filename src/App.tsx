@@ -6,6 +6,8 @@ import { GlazeDetailPage } from "./pages/GlazeDetailPage";
 import { GlazeCombinationsPage } from "./pages/GlazeCombinationsPage";
 import { ExplorePage } from "./pages/ExplorePage";
 import { LoginPage } from "./pages/LoginPage";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
+import { NotFoundPage } from "./components/NotFoundPage";
 import { SignupPage } from "./pages/SignupPage";
 import { AdminPage } from "./pages/AdminPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -17,7 +19,7 @@ import { CollectionDetailPage } from "./pages/CollectionDetailPage";
 import { PiecesPage } from "./pages/PiecesPage";
 import { PieceDetailPage } from "./pages/PieceDetailPage";
 import { UploadsPage } from "./pages/UploadsPage";
-import { Navigation } from "./components/Navigation";
+import { AppFrame } from "./components/Navigation";
 import { ScrollManager } from "./components/ScrollManager";
 import { AuthProvider } from "./contexts/AuthContext";
 import "./App.css";
@@ -25,30 +27,13 @@ import "./App.css";
 function App() {
   return (
     <AuthProvider>
-      <div className="relative min-h-screen bg-clay-50 dark:bg-earth-900 overflow-x-hidden pb-[env(safe-area-inset-bottom)]">
-        <ScrollManager />
-        <Navigation />
-        {/* Spacer for fixed header + safe area */}
-        <div
-          style={{ height: "calc(env(safe-area-inset-top) + 3rem)" }}
-          className="sm:hidden"
-        />
-        <div
-          style={{ height: "calc(env(safe-area-inset-top) + 3.5rem)" }}
-          className="hidden sm:block"
-        />
-        {/* Pages swap SYNCHRONOUSLY — the shared-element photo morph
-            (useImageMorph) is the only transition. A synchronous <Routes> swap
-            avoids the blank frame that AnimatePresence mode="wait" left between
-            unmounting the old page and painting the new one (that gap flashed on
-            desktop and showed a blank page during the iOS back-swipe). Forward
-            still lands correctly because ScrollManager resets scroll in a LAYOUT
-            effect — before the incoming detail hero measures its rect — and the
-            reverse morph is a document-level overlay that needs no page ordering. */}
+      <ScrollManager />
+      <AppFrame>
         <Routes>
           <Route path="/" element={<Navigate to="/glazes" replace />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/upload" element={<UploadCombinationPage />} />
@@ -69,10 +54,15 @@ function App() {
           <Route path="/collections/:id" element={<CollectionDetailPage />} />
           <Route path="/pieces" element={<PiecesPage />} />
           <Route path="/pieces/:id" element={<PieceDetailPage />} />
-          <Route path="/uploads" element={<UploadsPage />} />
-          <Route path="*" element={<Navigate to="/glazes" replace />} />
+          {/* /uploads is the server's static photo mount; a reload or deep
+              link there would hit it, so the page lives under /my. */}
+          <Route path="/my/uploads" element={<UploadsPage />} />
+          <Route path="/my/results" element={<Navigate to="/my/uploads" replace />} />
+          <Route path="/uploads" element={<Navigate to="/my/uploads" replace />} />
+          {/* An unknown address says so instead of silently becoming the catalog. */}
+          <Route path="*" element={<NotFoundPage title="Page not found" />} />
         </Routes>
-      </div>
+      </AppFrame>
     </AuthProvider>
   );
 }

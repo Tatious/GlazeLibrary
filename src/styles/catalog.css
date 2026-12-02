@@ -1,0 +1,292 @@
+/* ---------- Catalog header (components/filters) ----------
+ * The Glazes and Combinations search, sort and filters. Layout A (shipped):
+ * one row of search, sort and Filters, the active filters as chips under it.
+ * B: an inline row of pickers with a sideways chip rail. C: a facet sidebar
+ * beside the results. Controls in the row share one 48 px height. */
+
+.gl-catalog-bar {
+  position: relative;
+  z-index: 25;
+  display: grid;
+  gap: var(--ds-space-3);
+  padding-block: var(--ds-space-3);
+  /* The bar's own bottom padding stands in for half the page's gap, so the
+   * results start one row-gap under the count. */
+  margin-bottom: calc(-1 * var(--ds-space-3));
+  background: var(--ds-paper);
+}
+
+/* On screens with room the bar sticks under the top bar and, once the grid
+ * scrolls beneath it, draws the scroll-edge rule (hairline plus a short
+ * paper fade). */
+@media (min-width: 45em) and (min-height: 43.75em) {
+  .gl-catalog-bar {
+    position: sticky;
+    top: var(--ds-topbar-height, 0px);
+  }
+  html:has(.gl-catalog-bar) {
+    scroll-padding-top: calc(var(--ds-topbar-size, 0px) + var(--gl-filterbar-size, 0px) + var(--ds-space-3));
+  }
+}
+
+.gl-catalog-bar::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: var(--ds-edge-size);
+  border-top: var(--ds-stroke-hair) solid var(--ds-ink);
+  background: linear-gradient(var(--ds-paper), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ds-duration-press) ease;
+}
+.gl-catalog-bar[data-stuck]::after { opacity: 1; }
+
+.gl-catalog-bar__row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+
+/* The search field at the row's 48 px (J3 box, label resting inside). */
+.gl-catalog-bar__search { flex: 1 1 18rem; min-width: 0; }
+.gl-catalog-bar .ds-field__box,
+.gl-catalog .ds-field__box { min-height: var(--ds-control-lg); }
+
+.gl-catalog-bar__sort { flex: 0 0 11.5rem; }
+.gl-catalog-bar__picker { flex: 0 0 auto; min-width: 9.5rem; }
+.gl-catalog-bar__picker--glaze { min-width: 13rem; max-width: 18rem; }
+.gl-catalog-bar__filters { flex: none; }
+
+.gl-sort-option { display: inline-flex; align-items: center; gap: var(--ds-space-2); }
+.gl-sort-option svg { flex: none; color: var(--ds-ink-muted); }
+
+/* Under the row: the active filters, Reset, and the count at the end. */
+.gl-catalog-bar__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2) var(--ds-space-3);
+  min-width: 0;
+  min-height: var(--ds-control-sm);
+}
+
+.gl-catalog-bar__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gl-catalog-bar__count,
+.gl-catalog-bar__end .gl-catalog-bar__count {
+  margin: 0 0 0 auto;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gl-catalog-bar__count strong { color: var(--ds-ink); font-weight: var(--ds-weight-semibold); }
+
+.gl-catalog-bar__end {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-left: auto;
+}
+
+/* B: the chip rail scrolls sideways; its ends fade under the paper. */
+.gl-catalog-bar__rail {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding-block: 4px;
+  margin-block: -4px;
+  mask-image: linear-gradient(to right, transparent, #000 var(--ds-space-3), #000 calc(100% - var(--ds-space-6)), transparent);
+}
+.gl-catalog-bar__rail::-webkit-scrollbar { display: none; }
+.gl-catalog-bar__rail > * { flex: none; }
+.gl-catalog-bar__rail--pickers .gl-catalog-bar__picker,
+.gl-catalog-bar__rail--pickers .gl-catalog-bar__sort { flex: none; min-width: 9rem; }
+.gl-catalog-bar__rule {
+  align-self: stretch;
+  width: 1px;
+  margin-inline: var(--ds-space-1);
+  background: var(--ds-line-strong);
+}
+/* B keeps its search readable: on narrower desktops the row wraps instead. */
+.gl-catalog-bar[data-layout="B"] .gl-catalog-bar__row { flex-wrap: wrap; }
+.gl-catalog-bar[data-layout="B"] .gl-catalog-bar__search { flex: 1 1 14rem; min-width: 14rem; max-width: 22rem; }
+
+/* Phones: search on its own row, then the tools, then chips and count. */
+@media (max-width: 44.9375em) {
+  .gl-catalog-bar { padding-block: 0 var(--ds-space-1); }
+  .gl-catalog-bar__row--tools .gl-catalog-bar__sort { flex: 1 1 auto; min-width: 0; }
+  /* The page action beside the search takes the search box's height. */
+  .gl-catalog-bar__action { display: flex; flex: none; align-self: stretch; }
+  .gl-catalog-bar__action > .ds-button { height: auto; min-height: var(--ds-control-lg); }
+  /* The trigger keeps the order's words; the icon stays in the list. */
+  .gl-catalog-bar__row--tools .ds-choice-trigger .gl-sort-option svg { display: none; }
+  .gl-catalog-bar__summary { flex-wrap: nowrap; }
+  /* Many active filters scroll sideways rather than push the grid down;
+   * the far end fades so a clipped chip reads as "more this way". */
+  .gl-catalog-bar__chips {
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-block: 4px;
+    padding-inline-end: var(--ds-space-5);
+    margin-block: -4px;
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--ds-space-5)), transparent);
+  }
+  .gl-catalog-bar__chips::-webkit-scrollbar { display: none; }
+  .gl-catalog-bar__chips > li { flex: none; }
+}
+
+/* ---------- C: facet sidebar beside the results ---------- */
+.gl-catalog--sidebar {
+  display: grid;
+  grid-template-columns: 17.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ds-space-6);
+}
+
+.gl-catalog__side {
+  position: sticky;
+  top: calc(var(--ds-topbar-height, 0px) + var(--ds-space-4));
+  display: grid;
+  gap: var(--ds-space-5);
+  max-height: calc(100dvh - var(--ds-topbar-height, 0px) - var(--ds-space-6));
+  overflow-y: auto;
+  padding: var(--ds-space-1) var(--ds-space-2) var(--ds-space-4) 0;
+}
+
+.gl-catalog__main { min-width: 0; display: grid; gap: var(--ds-space-3); align-content: start; }
+
+.gl-catalog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+}
+.gl-catalog__head .gl-catalog-bar__count { margin: 0; color: var(--ds-ink-muted); font-size: var(--ds-type-ui); }
+.gl-catalog__head .gl-catalog-bar__count strong { color: var(--ds-ink); }
+.gl-catalog__reset { display: flex; }
+
+/* ---------- Facets (Filters sheet body, sidebar) ---------- */
+.gl-facets { display: grid; gap: var(--ds-space-5); }
+
+.gl-facet { display: grid; gap: var(--ds-space-2); min-width: 0; }
+
+.gl-facet__title {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin: 0;
+  color: var(--ds-ink);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.gl-facet__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  min-height: var(--ds-control-sm);
+}
+
+@media (pointer: coarse) {
+  .gl-facet__head { min-height: var(--ds-touch-target, 2.75rem); }
+}
+
+.gl-facet__count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding-inline: 0.25rem;
+  color: var(--ds-paper);
+  background: var(--ds-ink);
+  border-radius: var(--ds-radius-full);
+  font-size: var(--ds-type-caption);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-facet__chips { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
+.gl-facet__glazes { display: grid; gap: var(--ds-space-3); }
+
+.gl-tag-chooser { display: grid; gap: var(--ds-space-3); }
+/* In the sidebar the tags scroll in their own well-sized box. */
+.gl-tag-chooser--compact .gl-tag-group__chips { max-height: 16rem; overflow-y: auto; padding: 2px; }
+
+/* ---------- Fixed-width filter chips (FilterChip) ----------
+ * The tick's room is always there: off, the label slides across it to sit
+ * centred; on, the tick shows in it. The edge is one hairline in both states
+ * (the second pixel of the "on" ink edge is an inset shadow), so pressing a
+ * chip never changes its width or moves its neighbours. */
+.gl-chip.ds-chip,
+.gl-chip.ds-chip[aria-pressed='true'] {
+  --gl-chip-tick: calc(1rem + 0.375rem);
+  gap: 0.375rem;
+  padding-inline: var(--ds-space-3);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  transition: background-color var(--ds-duration-press) ease, border-color var(--ds-duration-press) ease, box-shadow var(--ds-duration-press) ease;
+}
+
+.gl-chip.ds-chip[aria-pressed='true'] {
+  border-color: var(--ds-outline);
+  box-shadow: inset 0 0 0 calc(var(--ds-stroke) - var(--ds-stroke-hair)) var(--ds-outline);
+}
+
+.gl-chip .ds-chip__tick {
+  display: inline-grid;
+  place-items: center;
+  width: 1rem;
+  opacity: 0;
+  transition: opacity var(--ds-duration-press) ease;
+}
+.gl-chip[aria-pressed='true'] .ds-chip__tick { opacity: 1; }
+
+.gl-chip__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  transition: transform var(--ds-duration-press) ease;
+}
+.gl-chip:not([aria-pressed='true']) .gl-chip__label { transform: translateX(calc(-0.5 * var(--gl-chip-tick))); }
+
+/* An active filter: the "on" chip with a trailing ×; pressing removes it. */
+.gl-remove-chip.ds-chip {
+  gap: var(--ds-space-1);
+  background: var(--ds-field);
+  border-color: var(--ds-outline);
+  box-shadow: inset 0 0 0 calc(var(--ds-stroke) - var(--ds-stroke-hair)) var(--ds-outline);
+  padding-inline: var(--ds-space-3) var(--ds-space-2);
+}
+@media (hover: hover) {
+  .gl-remove-chip.ds-chip:hover { background: var(--ds-surface-active); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gl-catalog-bar::after,
+  .gl-chip .ds-chip__tick,
+  .gl-chip__label { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .gl-chip.ds-chip[aria-pressed='true'],
+  .gl-remove-chip.ds-chip { border-color: Highlight; }
+}

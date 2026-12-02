@@ -1,64 +1,47 @@
 /**
- * Standardized back button.
+ * Standardized back control, in the design system's back grammar (B2): the title's kicker,
+ * a quiet "‹ Parent" caption above the title, named "Back to {label}".
  *
- * Replaces the inline `<Link>` / `<button onClick={() => navigate(-1)}>`
- * pattern with a hand-drawn chevron SVG. Three usage shapes:
+ *   <BackButton to="/pieces" label="Pieces" />          // "‹ Pieces" link to the parent
+ *   <BackButton to={-1} label="Pieces" />                // browser back, still naming the parent
  *
- *   <BackButton to="/pieces" label="Pieces" />          // labeled link
- *   <BackButton to={-1} label="Back" />                  // browser back
- *   <BackButton iconOnly to={-1} label="Back" />         // chevron only
- *
- * `label` is required for screen readers in all cases.
+ * Prefer PageHeader's `back` prop, which places the kicker on the rail above the title.
+ * `iconOnly` is kept for old callers; every way back is the same kicker now.
  */
 
 import { Link, useNavigate } from "react-router-dom";
-import { ChevronLeft } from "./Icons";
+import { ChevronLeftIcon } from "@tatious/icons";
 
 interface BackButtonProps {
   /** Router path string, or `-1` for `navigate(-1)`. */
   to: string | -1;
   label: string;
-  /** Hide the text label (chevron only). Default false. */
+  /** @deprecated Every way back is the "‹ Parent" kicker; this no longer hides the text. */
   iconOnly?: boolean;
   className?: string;
 }
 
-const baseLabeled =
-  "inline-flex items-center gap-1 text-sm text-clay-500 dark:text-clay-400 hover:text-clay-700 dark:hover:text-clay-300 transition-colors";
-const baseIconOnly =
-  "p-1 -ml-1 text-clay-600 dark:text-clay-400 hover:text-clay-800 dark:hover:text-clay-200 transition-colors";
-
-export function BackButton({
-  to,
-  label,
-  iconOnly = false,
-  className = "",
-}: BackButtonProps) {
+export function BackButton({ to, label, className = "" }: BackButtonProps) {
   const navigate = useNavigate();
-  const classes = `${iconOnly ? baseIconOnly : baseLabeled} ${className}`.trim();
-
+  const classes = `ds-back-link ${className}`.trim();
+  const name = `Back to ${label}`;
   const content = (
     <>
-      <ChevronLeft />
-      {!iconOnly && <span>{label}</span>}
+      <ChevronLeftIcon aria-hidden="true" />
+      <span>{label}</span>
     </>
   );
 
   if (to === -1) {
     return (
-      <button
-        type="button"
-        onClick={() => navigate(-1)}
-        aria-label={iconOnly ? label : undefined}
-        className={classes}
-      >
+      <button type="button" onClick={() => navigate(-1)} aria-label={name} title={name} className={classes}>
         {content}
       </button>
     );
   }
 
   return (
-    <Link to={to} aria-label={iconOnly ? label : undefined} className={classes}>
+    <Link to={to} aria-label={name} title={name} className={classes}>
       {content}
     </Link>
   );

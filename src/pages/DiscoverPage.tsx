@@ -24,14 +24,19 @@ import { useState, useMemo, useCallback, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useGlazes, useCombinations, useMyGlazes } from "../hooks/useGlazeData";
 import { ResultsView } from "../components/discover/ResultsView";
-import { Spinner } from "../components/Spinner";
 import { SwipeCard, type DiscoverItem } from "../components/discover/SwipeCard";
+import { PageLayout } from "../components/PageLayout";
 import {
-  Check,
-  Close,
-  InventoryDownload,
-  Plus,
-} from "../components/Icons";
+  Button,
+  EmptyState,
+  IconButton,
+  PageHeader,
+  ProgressBar,
+  SegmentedControl,
+  SwitchField,
+  useLoadingGate,
+} from "@tatious/ui";
+import { AddIcon, CloseIcon, ResetIcon } from "@tatious/icons";
 import {
   createCollection,
   updateCollection,
@@ -42,6 +47,8 @@ import { useAuth } from "../hooks/useAuth";
 import type { CollectionItem, Collection } from "../types/models";
 import { STORAGE_KEYS } from "../config/storageKeys";
 import { itemKey, normalizeKeys } from "../utils/itemKey";
+import { PageSkeleton } from "../components/PageSkeleton";
+import { ownsEveryLayer } from "../lib/comboLayers";
 
 type DiscoverMode = "all" | "glazes" | "combinations";
 
@@ -260,9 +267,7 @@ export function DiscoverPage() {
   const combinationPool = useMemo(() => {
     if (!onlyOwned) return combinations;
     return combinations.filter(
-      (c) =>
-        ownedGlazeIds.has(c.topGlaze.glazeId) &&
-        ownedGlazeIds.has(c.bottomGlaze.glazeId),
+      (c) => ownsEveryLayer(c, (id) => ownedGlazeIds.has(id)),
     );
   }, [combinations, ownedGlazeIds, onlyOwned]);
 
@@ -359,6 +364,17 @@ export function DiscoverPage() {
   useEffect(() => {
     if (showResults || isComplete || !currentItem) return;
     const onKey = (e: KeyboardEvent) => {
+      // Arrow keys inside a control (the mode segments, fields, pickers)
+      // belong to that control, not the deck.
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'input, textarea, [contenteditable="true"], [role="radiogroup"], [role="tablist"], [role="listbox"], [role="dialog"]',
+        )
+      ) {
+        return;
+      }
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         handleSwipe("left");
@@ -424,52 +440,56 @@ export function DiscoverPage() {
     navigate(returnTo ?? `/collections/${created.id}`);
   };
 
+  // Done: when editing, flush pending progress first (the debounced save
+  // may not have fired yet) and go back; otherwise show the results view.
+  const handleDone = async () => {
+    if (editCollectionId) {
+      await updateCollection(
+        editCollectionId,
+        {
+          likes,
+          swipeProgress: {
+            rejected: Array.from(rejected),
+            shuffleSeed,
+          },
+        },
+        user?.uid,
+      );
+      navigate(returnTo ?? `/collections/${editCollectionId}`);
+    } else {
+      setShowResults(true);
+    }
+  };
+
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(isLoading);
   // ---- Empty / loading early returns ----
   if (!isLoading && ownedGlazeIds.size === 0 && onlyOwned) {
-    // Same "no inventory yet" state as before, but only when the user has
-    // actually narrowed the deck to owned items. With `onlyOwned=false`
+    // Only when the deck is narrowed to owned items. With `onlyOwned=false`
     // (aspirational mode) the deck is the whole catalog and is always
     // non-empty, so we never block on inventory in that branch.
     return (
-      <div className="min-h-[calc(100vh-4rem)] flex flex-col items-center justify-center p-4">
-        <div className="text-center max-w-md">
-          <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-clay-100 dark:bg-earth-700 flex items-center justify-center">
-            <InventoryDownload
-              className="w-10 h-10 text-clay-400"
-              strokeWidth={1.5}
-            />
-          </div>
-          <h2 className="text-xl font-bold text-clay-800 dark:text-clay-200 mb-2">
-            No Glazes in Your Collection
-          </h2>
-          <p className="text-clay-600 dark:text-clay-400 mb-3">
-            Mark some glazes as owned in the Glazes tab to swipe through your
-            inventory, or browse the full catalog instead.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-2 justify-center">
-            <button
-              onClick={() => navigate("/glazes")}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-terracotta-500 text-white rounded-lg hover:bg-terracotta-600 transition-colors"
-            >
-              Go to Glazes
-            </button>
-            <button
-              onClick={() => setOnlyOwned(false)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-clay-300 dark:border-earth-600 text-clay-700 dark:text-clay-300 hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-            >
-              Browse all glazes
-            </button>
-          </div>
-        </div>
-      </div>
+      <PageLayout maxWidth="2xl">
+        <EmptyState
+          centered
+          title="No glazes in your collection"
+          description="Mark some glazes as owned in the Glazes tab to swipe through your inventory, or browse the full catalog instead."
+          action={
+            <span className="gl-discover__state-actions">
+              <Button onClick={() => navigate("/glazes")}>Go to glazes</Button>
+              <Button variant="secondary" onClick={() => setOnlyOwned(false)}>
+                Browse all glazes
+              </Button>
+            </span>
+          }
+        />
+      </PageLayout>
     );
   }
 
-  if (isLoading) {
+  if (pageGate.holding || isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <Spinner layout="inline" />
-      </div>
+      <PageSkeleton maxWidth="2xl" title="Glazes to use" label="Loading glazes" variant="cards" count={2} />
     );
   }
 
@@ -501,181 +521,119 @@ export function DiscoverPage() {
       ? `Editing: ${editingCollection.name}`
       : null;
 
+  const position = Math.min(modeProcessed + (isComplete ? 0 : 1), modeTotal);
+
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex flex-col">
-      {/* Header */}
-      <div className="px-4 py-3 border-b border-clay-200 dark:border-earth-700">
-        <div className="max-w-lg mx-auto flex items-center justify-between">
-          <h1 className="text-xl font-bold text-clay-800 dark:text-clay-200">
-            Glazes to Use
-          </h1>
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-clay-500 dark:text-clay-400">
-              {likes.length} picked
+    <PageLayout maxWidth="2xl" className={["gl-discover", pageGate.settle ? "gl-page-arrive" : ""].join(" ").trim()}>
+      <PageHeader
+        compact
+        title="Glazes to use"
+        description={editingLabel ?? undefined}
+        status={`${likes.length} picked`}
+        actions={
+          <Button size="sm" onClick={handleDone}>
+            Done
+          </Button>
+        }
+      />
+
+      <div className="gl-discover__controls">
+        <SegmentedControl
+          ariaLabel="Show"
+          value={mode}
+          options={[
+            { value: "all", label: "All" },
+            { value: "glazes", label: "Glazes" },
+            { value: "combinations", label: "Combos" },
+          ]}
+          onValueChange={setMode}
+        />
+        <SwitchField
+          className="gl-discover__owned"
+          label="Owned only"
+          checked={onlyOwned}
+          onCheckedChange={setOnlyOwned}
+        />
+      </div>
+
+      <div className="gl-discover__progress">
+        <ProgressBar
+          label="Progress"
+          value={modeTotal > 0 ? Math.min(modeProcessed, modeTotal) : 0}
+          max={Math.max(modeTotal, 1)}
+          detail={
+            <span className="ds-figures">
+              {position} of {modeTotal}
             </span>
-            <button
-              onClick={async () => {
-                if (editCollectionId) {
-                  // Flush pending progress before navigating — the debounced
-                  // save might not have fired yet.
-                  await updateCollection(
-                    editCollectionId,
-                    {
-                      likes,
-                      swipeProgress: {
-                        rejected: Array.from(rejected),
-                        shuffleSeed,
-                      },
-                    },
-                    user?.uid,
-                  );
-                  navigate(returnTo ?? `/collections/${editCollectionId}`);
-                } else {
-                  setShowResults(true);
-                }
-              }}
-              className="px-3 py-1.5 text-sm font-medium bg-terracotta-500 text-white rounded-lg hover:bg-terracotta-600 transition-colors"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-        {editingLabel && (
-          <div className="max-w-lg mx-auto mt-2">
-            <span
-              className={
-                editingCollection?.attachedToPieceId
-                  ? "text-xs text-terracotta-700 dark:text-terracotta-300 bg-terracotta-100 dark:bg-terracotta-900/30 px-2 py-1 rounded-full"
-                  : "text-xs text-moss-600 dark:text-moss-400 bg-moss-100 dark:bg-moss-900/30 px-2 py-1 rounded-full"
-              }
-            >
-              {editingLabel}
-            </span>
-          </div>
+          }
+        />
+        {rejected.size > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleResetRejected}
+            title="Show items you previously swiped left on"
+          >
+            <ResetIcon aria-hidden="true" />
+            Reset {rejected.size} hidden
+          </Button>
         )}
       </div>
 
-      {/* Mode + owned toggle */}
-      <div className="px-4 py-2 border-b border-clay-100 dark:border-earth-700/50">
-        <div className="max-w-lg mx-auto flex items-center gap-2">
-          {(["all", "glazes", "combinations"] as const).map((m) => (
-            <button
-              key={m}
-              onClick={() => setMode(m)}
-              className={`px-3 py-1 text-sm rounded-full transition-colors ${
-                mode === m
-                  ? "bg-terracotta-500 text-white"
-                  : "bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-400"
-              }`}
-            >
-              {m === "all" ? "All" : m === "glazes" ? "Glazes" : "Combos"}
-            </button>
-          ))}
-          <button
-            onClick={() => setOnlyOwned((v) => !v)}
-            className={`ml-auto px-3 py-1 text-sm rounded-full transition-colors inline-flex items-center gap-1.5 ${
-              onlyOwned
-                ? "bg-sage-200 text-sage-800 dark:bg-sage-800 dark:text-sage-200"
-                : "bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-400"
-            }`}
-            title={
-              onlyOwned
-                ? "Showing only glazes you own"
-                : "Showing all glazes, including ones you don't own"
+      <div className="gl-discover__deck" style={{ touchAction: "none" }}>
+        {currentItem ? (
+          <SwipeCard
+            key={currentItem.data.id}
+            item={currentItem}
+            onSwipe={handleSwipe}
+          />
+        ) : (
+          <EmptyState
+            centered
+            className="gl-discover__done"
+            title="All done in this mode"
+            description="Switch modes above, broaden the deck to all glazes, or reset hidden items to see them again."
+            action={
+              onlyOwned ? (
+                <Button variant="secondary" onClick={() => setOnlyOwned(false)}>
+                  Show all glazes
+                </Button>
+              ) : undefined
             }
-          >
-            {onlyOwned && <Check />}
-            Owned only
-          </button>
-        </div>
+          />
+        )}
       </div>
 
-      {/* Progress + reset-hidden */}
-      <div className="px-4 py-2">
-        <div className="max-w-lg mx-auto">
-          <div className="h-1 bg-clay-200 dark:bg-earth-700 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-terracotta-500 transition-all duration-300"
-              style={{
-                width: `${
-                  modeTotal > 0
-                    ? (Math.min(modeProcessed, modeTotal) / modeTotal) * 100
-                    : 0
-                }%`,
-              }}
-            />
-          </div>
-          <div className="flex items-center justify-center gap-3 mt-1">
-            <p className="text-xs text-clay-500 dark:text-clay-400">
-              {Math.min(modeProcessed + (isComplete ? 0 : 1), modeTotal)} of{" "}
-              {modeTotal}
-            </p>
-            {rejected.size > 0 && (
-              <button
-                type="button"
-                onClick={handleResetRejected}
-                className="text-xs text-terracotta-600 dark:text-terracotta-400 hover:underline"
-                title="Show items you previously swiped left on"
-              >
-                Reset {rejected.size} hidden
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Card area */}
-      <div className="flex-1 flex items-center justify-center p-4 min-h-0">
-        <div
-          className="relative w-full max-w-sm h-full max-h-[70vh] aspect-[3/4] landscape:aspect-[16/9] landscape:max-h-[55vh] landscape:max-w-lg"
-          style={{ touchAction: "none" }}
-        >
-          {currentItem ? (
-            <SwipeCard
-              key={currentItem.data.id}
-              item={currentItem}
-              onSwipe={handleSwipe}
-            />
-          ) : (
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center text-clay-500 dark:text-clay-400 px-6">
-              <p className="text-base font-medium mb-2">All done in this mode.</p>
-              <p className="text-sm">
-                Switch modes above, broaden the deck with{" "}
-                <button
-                  type="button"
-                  onClick={() => setOnlyOwned(false)}
-                  className="underline"
-                >
-                  all glazes
-                </button>
-                , or reset hidden items to see them again.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Action buttons */}
+      {/* Pass and Pick are labelled under the buttons; on fine pointers
+          the label also shows its arrow key. */}
       {currentItem && (
-        <div className="px-4 pb-6">
-          <div className="max-w-lg mx-auto flex justify-center gap-8">
-            <button
+        <div className="gl-discover__actions">
+          <div className="gl-act">
+            <IconButton
+              label="Pass"
+              className="gl-discover__action"
               onClick={() => handleSwipe("left")}
-              className="w-16 h-16 rounded-full bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-400 flex items-center justify-center hover:bg-clay-200 dark:hover:bg-earth-600 transition-colors shadow-lg"
-              aria-label="Pass"
             >
-              <Close size="2xl" />
-            </button>
-            <button
-              onClick={() => handleSwipe("right")}
-              className="w-16 h-16 rounded-full bg-moss-500 text-white flex items-center justify-center hover:bg-moss-600 transition-colors shadow-lg"
+              <CloseIcon aria-hidden="true" />
+            </IconButton>
+            <span className="gl-act__label" aria-hidden="true">
+              Pass<kbd>←</kbd>
+            </span>
+          </div>
+          <div className="gl-act">
+            <Button
               aria-label="Pick"
+              className="gl-discover__action gl-discover__action--pick"
+              onClick={() => handleSwipe("right")}
             >
-              <Plus size="2xl" />
-            </button>
+              <AddIcon aria-hidden="true" />
+            </Button>
+            <span className="gl-act__label" aria-hidden="true">
+              Pick<kbd>→</kbd>
+            </span>
           </div>
         </div>
       )}
-    </div>
+    </PageLayout>
   );
 }

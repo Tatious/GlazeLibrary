@@ -7,7 +7,21 @@ import {
   Link,
 } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { motion } from "framer-motion";
+import {
+  Button,
+  ConfirmDialog,
+  ErrorState,
+  Facts,
+  IconButton,
+  PageHeader,
+  Panel,
+  Tag,
+  useIsCompact,
+  useToast,
+  type MenuEntry,
+  useLoadingGate,
+} from "@tatious/ui";
+import { AddToCollectionIcon, AddToPieceIcon, ExpandIcon, FavoriteIcon, OwnedIcon, ShuffleIcon } from "@tatious/icons";
 import {
   useGlaze,
   useMyGlazes,
@@ -18,26 +32,23 @@ import {
 } from "../hooks/useGlazeData";
 import { useAuth } from "../hooks/useAuth";
 import { deleteUpload } from "../api/uploadsApi";
-import { getPrimaryImage, getImageUrl, prefixCdnUrl } from "../utils/glazeUtils";
-import { springs } from "../config/animations";
-import { imageMorphId, useImageMorph } from "../lib/imageMorph";
+import {
+  cleanCaption,
+  getPrimaryImage,
+  getImageUrl,
+  prefixCdnUrl,
+  splitSeries,
+} from "../utils/glazeUtils";
+import { imageMorphId, prefersReducedMotion, useImageMorph } from "../lib/imageMorph";
+import { ownsEveryLayer, sortMakeableFirst } from "../lib/comboLayers";
+import { NotFoundPage } from "../components/NotFoundPage";
 import { AddToContainerModal } from "../components/AddToContainerModal";
 import { CombinationCard } from "../components/CombinationCard";
-import { ConfirmAction } from "../components/ConfirmAction";
+import { CardsSkeleton } from "../components/CardsSkeleton";
 import { EntryPaginator } from "../components/EntryPaginator";
 import { ImageLightbox } from "../components/ImageLightbox";
-import { Spinner } from "../components/Spinner";
 import { PageLayout } from "../components/PageLayout";
-import {
-  Document,
-  Expand,
-  Folder,
-  Heart,
-  Inventory,
-  Pottery,
-  Sparkles,
-  Tag,
-} from "../components/Icons";
+import { COMBINATION_COLUMNS, useGridColumns } from "../hooks/useGridColumns";
 import type { GlazeImage } from "../types/models";
 import {
   continueSurpriseJourney,
@@ -50,6 +61,7 @@ export function GlazeDetailPage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const toast = useToast();
   const { user, isAdmin } = useAuth();
   const { data: glaze, isLoading, error } = useGlaze(id || "");
   // Shared-element morph target: the hero photo morphs out of the glaze card
@@ -70,8 +82,6 @@ export function GlazeDetailPage() {
   const isFavorite = id ? (myGlazes.glazes[id]?.favorite ?? false) : false;
   const [isAddToCollectionOpen, setIsAddToCollectionOpen] = useState(false);
   const [isAddToPieceOpen, setIsAddToPieceOpen] = useState(false);
-  const addToCollectionTriggerRef = useRef<HTMLButtonElement>(null);
-  const addToPieceTriggerRef = useRef<HTMLButtonElement>(null);
   const [deletingResultId, setDeletingResultId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   // Paginated entry viewer (mirrors CombinationDetailPage).
@@ -79,6 +89,10 @@ export function GlazeDetailPage() {
   const [currentResultPhotoIndex, setCurrentResultPhotoIndex] = useState(0);
   const { data: allCombinations = [] } = useCombinations();
   const { data: singleGlazeResults = [] } = useUserGlazeResults(id);
+  // "In combinations" previews two rows (three on phones) of the grid.
+  const previewColumns = useGridColumns(COMBINATION_COLUMNS);
+  const isCompact = useIsCompact();
+  const previewCount = previewColumns * (isCompact ? 3 : 2);
 
   // Only consider results that have at least one photo so the pagination
   // index can't land on something with nothing to show.
@@ -106,7 +120,7 @@ export function GlazeDetailPage() {
         setCurrentResultIndex(index);
         setCurrentResultPhotoIndex(0);
         communityResultsRef.current?.scrollIntoView({
-          behavior: "smooth",
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
           block: "start",
         });
         return;
@@ -122,6 +136,16 @@ export function GlazeDetailPage() {
     setSelectedImage(null);
   }, [id]);
 
+  const backTarget = readBackTarget(location.state);
+  // Back returns to the list this page was opened from (a POP, so the list
+  // restores its scroll and the hero morphs back into its card); a deep link
+  // goes to the Glazes catalog instead.
+  const handleBack = () => {
+    if (backTarget.fromList && location.key !== "default") navigate(-1);
+    else navigate(backTarget.href);
+  };
+  const back = { label: backTarget.label, href: backTarget.href, onSelect: handleBack };
+
   const surpriseJourney = readSurpriseJourney(location.state, "glaze");
   const canShuffleAgain = (surpriseJourney?.poolIds.length ?? 0) > 1;
   const handleShuffleAgain = () => {
@@ -130,7 +154,7 @@ export function GlazeDetailPage() {
     if (!next) return;
     navigate(`/glaze/${next.id}`, {
       replace: true,
-      state: { surprise: next.journey },
+      state: { surprise: next.journey, fromList: backTarget.fromList },
     });
   };
 
@@ -149,594 +173,459 @@ export function GlazeDetailPage() {
       ]);
     } catch (err) {
       console.error("Failed to delete result:", err);
+      toast({
+        tone: "danger",
+        message: "Result not deleted",
+        action: { label: "Try again", onAction: () => void handleDeleteResult(resultId) },
+      });
     } finally {
       setIsDeleting(false);
       setDeletingResultId(null);
     }
   };
 
-  // Community combinations: combos that include this glaze and have at
-  // least one non-official user entry with photos. We dedupe at the combo
-  // level so each combo renders as a single card regardless of how many
-  // user entries it has — the CombinationCard handles entry counts itself.
-  const communityCombinations = allCombinations.filter(
-    (c) =>
-      (c.topGlaze?.glazeId === id || c.bottomGlaze?.glazeId === id) &&
-      c.entries.some((e) => !e.isOfficial && e.photos.length > 0),
+  // Every combination with this glaze, the ones you can make first: the same
+  // list, in the same order, as its See all page.
+  const isOwnedGlaze = (glazeId: string) => myGlazes.glazes[glazeId]?.owned ?? false;
+  const glazeCombinations = sortMakeableFirst(
+    allCombinations.filter((c) => c.layers.some((layer) => layer.glazeId === id)),
+    isOwnedGlaze,
   );
+  const makeableCount = glazeCombinations.filter((c) => ownsEveryLayer(c, isOwnedGlaze)).length;
 
   // Fullscreen keyboard handling lives inside <ImageLightbox>.
 
-  if (isLoading) {
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(isLoading);
+  if (pageGate.holding || isLoading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Spinner layout="inline" />
-      </div>
+      <PageLayout>
+        <PageHeader back={back} title="Glaze" />
+        <CardsSkeleton count={2} label="Loading glaze" />
+      </PageLayout>
     );
   }
 
   if (error) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <div className="text-terracotta-600">Error loading glaze data</div>
-      </div>
+      <PageLayout>
+        <PageHeader back={back} title="Glaze" />
+        <ErrorState
+          title="Glaze not loaded"
+          description="Check your connection and try again."
+          action={
+            <Button variant="secondary" onClick={() => window.location.reload()}>
+              Try again
+            </Button>
+          }
+        />
+      </PageLayout>
     );
   }
 
   if (!glaze) {
-    return (
-      <div className="flex flex-col items-center justify-center py-20 gap-4">
-        <div className="text-clay-600 dark:text-earth-400">Glaze not found</div>
-        <Link
-          to="/glazes"
-          className="text-moss-600 hover:text-moss-700 dark:text-moss-400 font-medium"
-        >
-          ← Back to Glazes
-        </Link>
-      </div>
-    );
+    return <NotFoundPage title="Glaze not found" back={{ label: backTarget.label, href: backTarget.href }} />;
   }
 
   const primaryImage = getPrimaryImage(glaze);
   const displayImage = selectedImage
     ? getImageUrl(selectedImage)
     : primaryImage;
+  const shownImage =
+    selectedImage ||
+    glaze.images.find((i) => i.isPrimary) ||
+    glaze.images[0];
+  const shownImageLabel = shownImage ? describeImage(shownImage, "long", glaze.displayName) : null;
+  const shownIndex = shownImage ? glaze.images.indexOf(shownImage) : -1;
+  const photoCount = glaze.images.length;
+  const shownCounter =
+    photoCount > 1 && shownIndex >= 0 ? `${shownIndex + 1} of ${photoCount}` : null;
+  const shownCaption = [shownImageLabel, shownCounter].filter(Boolean).join(" · ");
+  const heroAlt = shownImageLabel
+    ? `${glaze.displayName}, ${shownImageLabel}`
+    : glaze.displayName;
+  const flipPhoto = (step: 1 | -1) => {
+    if (photoCount < 2) return;
+    const from = shownIndex >= 0 ? shownIndex : 0;
+    setSelectedImage(glaze.images[(from + step + photoCount) % photoCount]);
+  };
+  const series = splitSeries(glaze.series);
+
+  // One labelled action (Favorite, a pressed toggle); every other command
+  // goes in the titled ⋯ menu. Collections, pieces and favorites are
+  // per-user; inventory is shared studio state, so admin only.
+  const menuItems: MenuEntry[] = [];
+  if (user) {
+    menuItems.push(
+      {
+        id: "collection",
+        label: "Add to collection…",
+        icon: <AddToCollectionIcon aria-hidden="true" />,
+        onSelect: () => setIsAddToCollectionOpen(true),
+      },
+      {
+        id: "piece",
+        label: "Add to piece…",
+        icon: <AddToPieceIcon aria-hidden="true" />,
+        onSelect: () => setIsAddToPieceOpen(true),
+      },
+    );
+  }
+  if (isAdmin) {
+    menuItems.push(
+      { id: "sep-inventory", separator: true },
+      {
+        id: "inventory",
+        label: isOwned ? "Remove from inventory" : "Add to inventory",
+        icon: <OwnedIcon aria-hidden="true" />,
+        onSelect: () => toggleOwned(glaze.id),
+      },
+    );
+  }
+  const shuffleIsPrimary = !user && canShuffleAgain;
+  if (canShuffleAgain && !shuffleIsPrimary) {
+    menuItems.push({
+      id: "shuffle",
+      label: "Shuffle again",
+      description: "Another random owned glaze",
+      icon: <ShuffleIcon aria-hidden="true" />,
+      onSelect: handleShuffleAgain,
+    });
+  }
 
   return (
-    <PageLayout maxWidth="7xl" padY="6">
-      {/* Title and Actions */}
-      <div className="mb-4 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
-        <div className="flex-1 min-w-0">
-          <h1 className="text-2xl font-bold text-clay-800 dark:text-clay-100">
-            {glaze.displayName}
-          </h1>
-          <p className="text-sm text-clay-600 dark:text-clay-400">
-            {glaze.brand} • {glaze.series}
-          </p>
-        </div>
-        <div className="flex shrink-0 justify-end gap-2 whitespace-nowrap [&>*]:shrink-0">
-          {canShuffleAgain && (
-            <button
-              type="button"
+    <PageLayout className={pageGate.settle ? "gl-page-arrive" : undefined}>
+      <PageHeader
+        back={back}
+        eyebrow={`${glaze.brand} · ${series.name}`}
+        title={glaze.displayName}
+        actions={
+          user ? (
+            <Button
+              variant="secondary"
+              aria-pressed={isFavorite}
+              onClick={() => toggleFavorite(glaze.id)}
+            >
+              <FavoriteIcon />
+              Favorite
+            </Button>
+          ) : shuffleIsPrimary ? (
+            <Button
+              variant="secondary"
               onClick={handleShuffleAgain}
-              className="p-2 landscape:px-4 landscape:py-2 sm:px-4 sm:py-2 rounded-lg font-medium transition-colors flex items-center gap-2 border bg-terracotta-100 text-terracotta-700 border-terracotta-300 hover:bg-terracotta-200 dark:bg-terracotta-900/30 dark:text-terracotta-300 dark:border-terracotta-700 dark:hover:bg-terracotta-900/50"
               title="Show another random owned glaze"
             >
-              <Sparkles size="lg" />
-              <span className="hidden landscape:inline sm:inline">
-                Shuffle again
-              </span>
-            </button>
-          )}
-          {/* Personal state. Favorite is per-user (hidden for guests).
-              Inventory is shared studio state \u2014 admin only. */}
-          {user && (
-          <button
-            onClick={() => toggleFavorite(glaze.id)}
-            className={`p-2 landscape:px-4 landscape:py-2 sm:px-4 sm:py-2 rounded-lg font-medium transition-colors flex items-center gap-2 border ${
-              isFavorite
-                ? "bg-terracotta-100 text-terracotta-700 border-terracotta-400 dark:bg-terracotta-900/50 dark:text-terracotta-300 dark:border-terracotta-600"
-                : "bg-clay-100 text-clay-600 border-clay-300 hover:bg-clay-200 hover:border-clay-400 hover:text-clay-700 active:bg-clay-300 dark:bg-earth-700 dark:text-clay-300 dark:border-earth-500 dark:hover:bg-earth-600 dark:hover:text-clay-200 dark:active:bg-earth-500"
-            }`}
-            title={isFavorite ? "Remove from favorites" : "Add to favorites"}
-          >
-            <Heart size="lg" filled={isFavorite} />
-            <span className="hidden landscape:inline sm:inline">
-              {isFavorite ? "Favorited" : "Favorite"}
-            </span>
-          </button>
-          )}
-          {isAdmin && (
-          <button
-            onClick={() => toggleOwned(glaze.id)}
-            className={`p-2 landscape:px-4 landscape:py-2 sm:px-4 sm:py-2 rounded-lg font-medium transition-colors flex items-center gap-2 border ${
-              // Owned: saturated solid moss so the "on" state reads as
-              // unambiguously selected (a subtle moss-100 tint blends into
-              // the press feedback below, making toggles invisible).
-              isOwned
-                ? "bg-moss-500 text-white border-moss-500 hover:bg-moss-600 active:bg-moss-700 dark:bg-moss-600 dark:border-moss-600 dark:hover:bg-moss-500 dark:active:bg-moss-700"
-                : "bg-clay-100 text-clay-600 border-clay-300 hover:bg-clay-200 hover:border-clay-400 hover:text-clay-700 active:bg-clay-300 dark:bg-earth-700 dark:text-clay-300 dark:border-earth-500 dark:hover:bg-earth-600 dark:active:bg-earth-500"
-            }`}
-            title={isOwned ? "Remove from inventory" : "Add to inventory"}
-          >
-            <Inventory size="lg" />
-            <span className="hidden landscape:inline sm:inline">
-              {isOwned ? "In inventory" : "Inventory"}
-            </span>
-          </button>
-          )}
+              <ShuffleIcon aria-hidden="true" />
+              Shuffle again
+            </Button>
+          ) : undefined
+        }
+        menu={
+          menuItems.length
+            ? {
+                label: "More glaze actions",
+                title: glaze.displayName,
+                description: isOwned ? "Glaze · In inventory" : `Glaze · ${series.name}`,
+                items: menuItems,
+              }
+            : undefined
+        }
+      />
 
-          {/* Send-to-container actions \u2014 both require a signed-in user
-              since collections and pieces are per-user. */}
-          {user && (
-          <button
-            ref={addToCollectionTriggerRef}
-            onClick={() => setIsAddToCollectionOpen(true)}
-            className="p-2 landscape:px-4 landscape:py-2 sm:px-4 sm:py-2 rounded-lg font-medium transition-colors flex items-center gap-2 border bg-clay-100 text-clay-600 border-clay-300 hover:bg-clay-200 hover:border-clay-400 hover:text-clay-700 active:bg-clay-300 dark:bg-earth-700 dark:text-clay-300 dark:border-earth-500 dark:hover:bg-earth-600 dark:hover:text-clay-200 dark:active:bg-earth-500"
-            title="Add to a collection"
-          >
-            <Folder size="lg" />
-            <span className="hidden landscape:inline sm:inline">
-              Add to collection
-            </span>
-          </button>
-          )}
-          {user && (
-          <button
-            ref={addToPieceTriggerRef}
-            onClick={() => setIsAddToPieceOpen(true)}
-            className="p-2 landscape:px-4 landscape:py-2 sm:px-4 sm:py-2 rounded-lg font-medium transition-colors flex items-center gap-2 border bg-clay-100 text-clay-600 border-clay-300 hover:bg-clay-200 hover:border-clay-400 hover:text-clay-700 active:bg-clay-300 dark:bg-earth-700 dark:text-clay-300 dark:border-earth-500 dark:hover:bg-earth-600 dark:hover:text-clay-200 dark:active:bg-earth-500"
-            title="Add as inspo to a piece"
-          >
-            <Pottery size="lg" />
-            <span className="hidden landscape:inline sm:inline">
-              Add to piece
-            </span>
-          </button>
-          )}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 xs:grid-cols-2 xsl:grid-cols-[auto_1fr] md:grid-cols-[minmax(200px,1fr)_2fr] lg:grid-cols-[1fr_1fr] gap-6 lg:gap-8">
-        {/* Image Gallery */}
-        <div className="space-y-4">
-          {/* Main Image */}
+      <div className="glaze-detail">
+        {/* Gallery: the photo is the hero. */}
+        <div className="glaze-detail__gallery">
           <div
             ref={heroMorphRef}
-            className="relative aspect-square max-h-[40vh] xs:max-h-none xsl:max-h-[55vh] max-w-[40vh] xs:max-w-none xsl:max-w-[55vh] md:max-w-none mx-auto md:mx-0 xsl:mx-0 w-full bg-white dark:bg-earth-800 rounded-xl overflow-hidden border-2 border-sage-100 dark:border-earth-600 cursor-pointer"
+            className="glaze-hero"
             onClick={() => displayImage && setIsFullscreen(true)}
           >
             {displayImage ? (
-              <img
-                src={displayImage}
-                alt={glaze.displayName}
-                className="w-full h-full object-cover"
-              />
+              <img src={displayImage} alt={heroAlt} />
             ) : (
-              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-clay-200 to-clay-300 dark:from-earth-700 dark:to-earth-600">
-                <span className="text-6xl font-bold text-clay-400 dark:text-earth-500">
-                  {glaze.code.split("-")[0]}
-                </span>
-              </div>
+              <span className="glaze-hero__placeholder" aria-hidden="true">
+                {glaze.code.split("-")[0]}
+              </span>
             )}
-
-            {/* Expand icon */}
             {displayImage && (
-              <motion.button
+              <IconButton
+                className="glaze-hero__expand"
+                label="View full size"
+                size="sm"
                 onClick={(e) => {
                   e.stopPropagation();
                   setIsFullscreen(true);
                 }}
-                whileHover={{ scale: 1.1 }}
-                whileTap={{ scale: 0.95 }}
-                transition={springs.quick}
-                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/50 text-white flex items-center justify-center hover:bg-black/70 transition-colors focus-ring"
               >
-                <Expand />
-              </motion.button>
+                <ExpandIcon />
+              </IconButton>
             )}
           </div>
 
-          {/* Thumbnail Grid with Labels */}
           {glaze.images.length > 1 && (
-            <div className="space-y-2">
-              <div className="grid grid-cols-4 xs:grid-cols-6 xsl:grid-cols-6 gap-2 max-w-[40vh] xs:max-w-none xsl:max-w-[55vh] mx-auto md:mx-0 xsl:mx-0">
-                {glaze.images.map((image) => {
-                  const isSelected =
-                    selectedImage?.id === image.id ||
-                    (!selectedImage && image.isPrimary);
-
-                  // Build label from enriched metadata or fall back to alt text
-                  const labelParts: string[] = [];
-                  if (image.cone) {
-                    labelParts.push(`Cone ${image.cone}`);
-                  }
-                  if (image.atmosphere) {
-                    labelParts.push(
-                      image.atmosphere === "reduction" ? "red." : "ox.",
-                    );
-                  }
-                  if (image.clayBody) {
-                    labelParts.push(image.clayBody.replace("-", " "));
-                  }
-                  if (image.comboType && image.comboGlaze) {
-                    labelParts.push(`${image.comboType} ${image.comboGlaze}`);
-                  }
-                  // Use alt text if no structured metadata available
-                  const label =
-                    labelParts.length > 0
-                      ? labelParts.join(" · ")
-                      : image.alt || null;
-
-                  return (
+            <ul className="glaze-thumbs" aria-label="Photos">
+              {glaze.images.map((image) => {
+                const isSelected =
+                  selectedImage?.id === image.id ||
+                  (!selectedImage && image.isPrimary);
+                const label = describeImage(image, "short", glaze.displayName) || glaze.displayName;
+                return (
+                  <li key={image.id}>
                     <button
-                      key={image.id}
+                      type="button"
+                      className="gl-thumb glaze-thumb"
+                      aria-pressed={isSelected}
+                      aria-label={label}
+                      title={label}
                       onClick={() => setSelectedImage(image)}
-                      title={label || image.alt || glaze.displayName}
-                      className={`group relative aspect-square rounded-lg overflow-hidden border-2 transition-all ${
-                        isSelected
-                          ? "border-terracotta-500 ring-2 ring-moss-500/30"
-                          : "border-sage-200 dark:border-earth-600 hover:border-moss-300"
-                      }`}
                     >
-                      <img
-                        src={getImageUrl(image)}
-                        alt={image.alt || glaze.displayName}
-                        className="w-full h-full object-cover"
-                      />
-                      {/* Hover overlay with label */}
-                      {label && (
-                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center p-1">
-                          <span className="text-[10px] text-white text-center leading-tight">
-                            {label}
-                          </span>
-                        </div>
-                      )}
+                      <img src={getImageUrl(image)} alt="" />
                     </button>
-                  );
-                })}
-              </div>
-
-              {/* Selected image label */}
-              {(() => {
-                const img =
-                  selectedImage ||
-                  glaze.images.find((i) => i.isPrimary) ||
-                  glaze.images[0];
-                const hasStructuredData =
-                  img?.cone || img?.clayBody || img?.comboType;
-                const structuredLabel = hasStructuredData
-                  ? [
-                      img.cone && `Cone ${img.cone}`,
-                      img.atmosphere &&
-                        (img.atmosphere === "reduction"
-                          ? "Reduction"
-                          : "Oxidation"),
-                      img.clayBody && img.clayBody.replace("-", " "),
-                      img.coats && `${img.coats} coats`,
-                      img.comboType &&
-                        img.comboGlaze &&
-                        `${img.comboType} ${img.comboGlaze}`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : null;
-                const label = structuredLabel || img?.alt;
-
-                return label ? (
-                  <p className="text-xs text-clay-600 dark:text-clay-400 text-center md:text-left">
-                    {label}
-                  </p>
-                ) : null;
-              })()}
-            </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
 
-          {/* Image Count */}
-          <p className="text-sm text-clay-600 dark:text-clay-400 text-center">
-            {glaze.images.length} image{glaze.images.length !== 1 ? "s" : ""}{" "}
-            available
-          </p>
+          {/* One photo needs no caption; several get the shown photo's
+              label and where it sits in the strip. */}
+          {photoCount > 1 && (
+            <p className="glaze-detail__caption ds-figures">{shownCaption}</p>
+          )}
         </div>
 
-        {/* Details Panel */}
-        <div className="space-y-6">
-          {/* Description */}
-          {glaze.description && (
-            <div className="bg-white dark:bg-earth-800 rounded-xl p-6 border-2 border-sage-100 dark:border-earth-600">
-              <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-100 mb-3 flex items-center gap-2">
-                <Document size="lg" />
-                Description
-              </h2>
-              <p className="text-clay-700 dark:text-clay-300 text-sm leading-relaxed">
-                {glaze.description}
-              </p>
+        <div className="glaze-detail__info">
+          {/* One readout: description, then the facts, then the tags. */}
+          <Panel title="About">
+            {glaze.description && (
+              <p className="glaze-detail__description">{glaze.description}</p>
+            )}
+            <div className={glaze.description ? "gl-about__section" : undefined}>
+              <Facts
+                columns={2}
+                items={[
+                  { label: "Brand", value: glaze.brand },
+                  { label: "Series", value: series.name },
+                  { label: "Code", value: glaze.code },
+                  { label: "Cone", value: glaze.cone.join(", ") },
+                ]}
+              />
             </div>
-          )}
+            {glaze.tags && glaze.tags.length > 0 && (
+              <div className="gl-about__section">
+                <h3 className="gl-about__heading" id="glaze-tags-heading">
+                  Tags
+                </h3>
+                <ul className="glaze-tags" aria-labelledby="glaze-tags-heading">
+                  {glaze.tags.map((tag) => (
+                    <li key={tag}>
+                      <Tag>{tag}</Tag>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </Panel>
 
-          {/* Basic Info */}
-          <div className="bg-white dark:bg-earth-800 rounded-xl p-6 border-2 border-sage-100 dark:border-earth-600">
-            <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-100 mb-3">
-              Details
-            </h2>
-            <dl className="space-y-3">
-              <div className="flex justify-between">
-                <dt className="text-clay-600 dark:text-clay-400">Brand</dt>
-                <dd className="text-clay-800 dark:text-clay-200 font-medium">
-                  {glaze.brand}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-clay-600 dark:text-clay-400">Series</dt>
-                <dd className="text-clay-800 dark:text-clay-200 font-medium">
-                  {glaze.series}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-clay-600 dark:text-clay-400">Code</dt>
-                <dd className="text-clay-800 dark:text-clay-200 font-medium">
-                  {glaze.code}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-clay-600 dark:text-clay-400">Cone</dt>
-                <dd className="text-clay-800 dark:text-clay-200 font-medium">
-                  {glaze.cone.join(", ")}
-                </dd>
-              </div>
-            </dl>
+          <div className="glaze-detail__links">
+            {glazeCombinations.length > 0 && (
+              <Link
+                to={`/glaze/${glaze.id}/combinations`}
+                className="ds-button ds-button--primary ds-button--lg ds-button--block"
+              >
+                Explore {glazeCombinations.length} combination{glazeCombinations.length === 1 ? "" : "s"}
+                <span aria-hidden="true">→</span>
+              </Link>
+            )}
+            {glaze.productUrl && (
+              <a
+                href={glaze.productUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ds-button ds-button--secondary ds-button--lg ds-button--block"
+              >
+                View on {glaze.brand} website
+                <span aria-hidden="true">↗</span>
+              </a>
+            )}
           </div>
-
-          {/* Tags */}
-          {glaze.tags && glaze.tags.length > 0 && (
-            <div className="bg-white dark:bg-earth-800 rounded-xl p-6 border-2 border-sage-100 dark:border-earth-600">
-              <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-100 mb-3 flex items-center gap-2">
-                <Tag size="lg" />
-                Tags
-              </h2>
-              <div className="flex flex-wrap gap-2">
-                {glaze.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="px-3 py-1 bg-sage-100 dark:bg-sage-900/30 text-sage-700 dark:text-sage-300 rounded-full text-sm font-medium border border-sage-300 dark:border-sage-700"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* External Link */}
-          {glaze.productUrl && (
-            <a
-              href={glaze.productUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center justify-between w-full px-4 py-3 bg-sage-600 hover:bg-sage-700 text-white rounded-xl font-medium transition-colors shadow-sm"
-            >
-              <span>View on {glaze.brand} Website</span>
-              <span aria-hidden>→</span>
-            </a>
-          )}
-
-          {/* Explore Combinations Link */}
-          <Link
-            to={`/glaze/${glaze.id}/combinations`}
-            className="flex items-center justify-between w-full px-4 py-3 bg-terracotta-100 hover:bg-terracotta-200 text-terracotta-700 dark:bg-terracotta-900/50 dark:hover:bg-terracotta-900/70 dark:text-terracotta-300 rounded-xl font-medium transition-colors border border-terracotta-300 dark:border-terracotta-700"
-          >
-            <span>Explore Glaze Combinations</span>
-            <span aria-hidden>→</span>
-          </Link>
         </div>
       </div>
 
-      {/* Community Results — uploads of just this glaze on its own.
-          Paginated viewer mirroring CombinationDetailPage so multi-photo
-          entries and per-entry detail get full real estate. */}
+      {/* Community Results: uploads of just this glaze on its own, one at a
+          time (mirrors CombinationDetailPage) so multi-photo entries get room. */}
       {resultsWithPhotos.length > 0 && currentResult && (
-        <div className="mt-4 scroll-mt-16" ref={communityResultsRef}>
-          <div className="flex items-baseline justify-between mb-3">
-            <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-100">
-              Community Results
-            </h2>
-            <p className="text-xs text-clay-500 dark:text-clay-400">
-              Uploaded photos of just this glaze
-            </p>
-          </div>
-
-          {/* Entry navigation */}
-          <EntryPaginator
-            currentIndex={currentResultIndex}
-            total={resultsWithPhotos.length}
-            label="Result"
-            onPrev={() =>
-              setCurrentResultIndex((i) =>
-                i === 0 ? resultsWithPhotos.length - 1 : i - 1,
-              )
+        <div className="glaze-results-anchor" ref={communityResultsRef}>
+          <Panel
+            title="Community results"
+            description="Photos people uploaded of just this glaze."
+            actions={
+              canManageResult(currentResult.userId) ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => navigate(`/upload?edit=${currentResult.id}`)}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger-quiet"
+                    onClick={() => setDeletingResultId(currentResult.id)}
+                  >
+                    Delete
+                  </Button>
+                </>
+              ) : undefined
             }
-            onNext={() =>
-              setCurrentResultIndex((i) =>
-                i === resultsWithPhotos.length - 1 ? 0 : i + 1,
-              )
-            }
-          />
+          >
+            <EntryPaginator
+              currentIndex={currentResultIndex}
+              total={resultsWithPhotos.length}
+              label="Result"
+              onPrev={() =>
+                setCurrentResultIndex((i) =>
+                  i === 0 ? resultsWithPhotos.length - 1 : i - 1,
+                )
+              }
+              onNext={() =>
+                setCurrentResultIndex((i) =>
+                  i === resultsWithPhotos.length - 1 ? 0 : i + 1,
+                )
+              }
+            />
 
-          {/* Photo column + details column */}
-          <div className="flex flex-col landscape:flex-row md:flex-row gap-6">
-            <div className="md:w-80 landscape:w-1/3 flex-shrink-0">
-              <div className="relative bg-white dark:bg-earth-800 rounded-xl shadow-sm border-2 border-sage-100 dark:border-earth-600 overflow-hidden">
-                <div className="aspect-square relative max-h-[60vh] landscape:max-h-[70vh] md:max-h-none">
+            <div className="glaze-result">
+              <div className="glaze-result__media">
+                <div className="glaze-result__photo">
                   <img
                     src={prefixCdnUrl(currentResult.imageUrls[currentResultPhotoIndex])}
                     alt={glaze.displayName}
-                    className="w-full h-full object-cover"
                   />
-                  {currentResult.imageUrls.length > 1 && (
-                    <div className="absolute bottom-2 left-2 px-2 py-1 rounded-full bg-black/50 text-white text-xs">
-                      {currentResultPhotoIndex + 1} / {currentResult.imageUrls.length}
-                    </div>
-                  )}
                 </div>
-              </div>
-              {/* Thumbnail strip when an entry has multiple photos */}
-              {currentResult.imageUrls.length > 1 && (
-                <div className="flex gap-2 mt-2 overflow-x-auto pb-1">
-                  {currentResult.imageUrls.map((url, idx) => (
-                    <button
-                      key={idx}
-                      onClick={() => setCurrentResultPhotoIndex(idx)}
-                      className={`flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 transition-all ${
-                        idx === currentResultPhotoIndex
-                          ? "border-terracotta-500 ring-2 ring-terracotta-300"
-                          : "border-clay-200 dark:border-earth-600 hover:border-clay-400 dark:hover:border-earth-400"
-                      }`}
-                    >
-                      <img
-                        src={prefixCdnUrl(url)}
-                        alt={`Thumbnail ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex-1 space-y-4">
-              {/* Firing information */}
-              <div className="bg-white dark:bg-earth-800 rounded-xl p-4 shadow-sm border-2 border-sage-100 dark:border-earth-600">
-                <h3 className="font-semibold text-clay-800 dark:text-clay-100 mb-3">
-                  Firing Information
-                </h3>
-                <dl className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <dt className="text-clay-600 dark:text-clay-400">Cone</dt>
-                    <dd className="font-medium text-clay-800 dark:text-clay-200">
-                      {currentResult.cone ?? "Not specified"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-clay-600 dark:text-clay-400">Coats</dt>
-                    <dd className="font-medium text-clay-800 dark:text-clay-200">
-                      {currentResult.coats}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-clay-600 dark:text-clay-400">Clay Body</dt>
-                    <dd className="font-medium text-clay-800 dark:text-clay-200">
-                      {currentResult.clayBody ?? "Not specified"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-clay-600 dark:text-clay-400">Submitted By</dt>
-                    <dd className="font-medium text-clay-800 dark:text-clay-200">
-                      <Link
-                        to={`/user/${currentResult.userId}`}
-                        className="text-terracotta-600 dark:text-terracotta-400 hover:underline"
-                      >
-                        {currentResult.userId === user?.uid
-                          ? "You"
-                          : `User ${currentResult.userId.slice(0, 8)}`}
-                      </Link>
-                    </dd>
-                  </div>
-                </dl>
-
-                {currentResult.notes && (
-                  <div className="mt-3 pt-3 border-t border-clay-200 dark:border-earth-600">
-                    <p className="text-sm text-clay-600 dark:text-clay-400">
-                      <span className="font-medium text-clay-700 dark:text-clay-300">
-                        Notes:
-                      </span>{" "}
-                      {currentResult.notes}
-                    </p>
-                  </div>
-                )}
-
-                {currentResult.tags && currentResult.tags.length > 0 && (
-                  <div className="mt-3 pt-3 border-t border-clay-200 dark:border-earth-600">
-                    <div className="flex flex-wrap gap-2">
-                      {currentResult.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="px-2.5 py-1 rounded-full bg-moss-100 dark:bg-moss-900/30 text-moss-700 dark:text-moss-300 text-xs font-medium"
-                        >
-                          {tag}
-                        </span>
+                {currentResult.imageUrls.length > 1 && (
+                  <>
+                    <ul className="glaze-thumbs glaze-thumbs--strip" aria-label="Result photos">
+                      {currentResult.imageUrls.map((url, idx) => (
+                        <li key={idx}>
+                          <button
+                            type="button"
+                            className="gl-thumb glaze-thumb"
+                            aria-pressed={idx === currentResultPhotoIndex}
+                            aria-label={`Photo ${idx + 1}`}
+                            onClick={() => setCurrentResultPhotoIndex(idx)}
+                          >
+                            <img src={prefixCdnUrl(url)} alt="" />
+                          </button>
+                        </li>
                       ))}
-                    </div>
-                  </div>
+                    </ul>
+                    <p className="glaze-detail__caption">
+                      Photo {currentResultPhotoIndex + 1} of {currentResult.imageUrls.length}
+                    </p>
+                  </>
                 )}
               </div>
 
-              {/* Owner actions */}
-              {canManageResult(currentResult.userId) && (
-                <div className="bg-white dark:bg-earth-800 rounded-xl p-4 shadow-sm border-2 border-sage-100 dark:border-earth-600">
-                  {deletingResultId === currentResult.id ? (
-                    <ConfirmAction
-                      message="Delete this result?"
-                      isPending={isDeleting}
-                      onCancel={() => setDeletingResultId(null)}
-                      onConfirm={() => handleDeleteResult(currentResult.id)}
-                    />
-                  ) : (
-                    <div className="flex items-center justify-end gap-3">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/upload?edit=${currentResult.id}`)}
-                        className="text-sm px-3 py-1 rounded-lg border border-terracotta-300 dark:border-terracotta-700 text-terracotta-600 dark:text-terracotta-400 hover:bg-terracotta-50 dark:hover:bg-terracotta-900/30"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeletingResultId(currentResult.id)}
-                        className="text-sm text-clay-500 hover:text-red-500 dark:hover:text-red-400"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="glaze-result__info">
+                <Facts
+                  columns={2}
+                  items={[
+                    { label: "Cone", value: currentResult.cone ?? "Not specified" },
+                    { label: "Coats", value: currentResult.coats },
+                    { label: "Clay body", value: currentResult.clayBody ?? "Not specified" },
+                    {
+                      label: "Submitted by",
+                      value: (
+                        <Link to={`/user/${currentResult.userId}`} className="ds-link">
+                          {currentResult.userId === user?.uid
+                            ? "You"
+                            : `User ${currentResult.userId.slice(0, 8)}`}
+                        </Link>
+                      ),
+                    },
+                  ]}
+                />
+                {currentResult.notes && (
+                  <p className="glaze-result__notes">
+                    <strong>Notes</strong>
+                    {currentResult.notes}
+                  </p>
+                )}
+                {currentResult.tags && currentResult.tags.length > 0 && (
+                  <ul className="glaze-tags" aria-label="Result tags">
+                    {currentResult.tags.map((tag) => (
+                      <li key={tag}>
+                        <Tag>{tag}</Tag>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
-          </div>
+          </Panel>
         </div>
       )}
 
-      {/* In Combinations — community combo entries that include this glaze */}
-      {communityCombinations.length > 0 && (
-        <div className="mt-4">
-          {/* Stack on mobile so the subtitle has full width to breathe; on sm+
-              the subtitle hangs to the right of the heading like before. */}
-          <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 mb-3">
-            <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-100">
-              In Combinations
+      {/* In combinations: every combination with this glaze, the ones you can
+          make first; the See all page lists the same ones in the same order. */}
+      {glazeCombinations.length > 0 && (
+        <section className="glaze-section" aria-labelledby="glaze-in-combos">
+          <div className="glaze-series">
+            <h2 className="glaze-series__title" id="glaze-in-combos">
+              In combinations
             </h2>
-            <p className="text-xs text-clay-500 dark:text-clay-400">
-              Photos using this glaze paired with another
-            </p>
+            <span className="glaze-series__count">
+              {makeableCount > 0 && `${makeableCount} you can make · `}
+              {glazeCombinations.length} tested
+            </span>
           </div>
-          {/* Mirrors CombinationGrid's column counts so the cards look
-              identical to /combinations and the shop page. */}
-          <div className="grid grid-cols-2 xsl:grid-cols-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {communityCombinations.map((combo) => (
-              <CombinationCard key={combo.id} combination={combo} />
+          <ul className="gl-card-grid glaze-combo-cards">
+            {glazeCombinations.slice(0, previewCount).map((combo) => (
+              <li key={combo.id}>
+                <CombinationCard combination={combo} />
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+          {glazeCombinations.length > previewCount && (
+            <div className="gl-see-all-row">
+              <Link
+                to={`/glaze/${glaze.id}/combinations`}
+                className="ds-button ds-button--secondary ds-button--md"
+              >
+                See all {glazeCombinations.length}
+                <span aria-hidden="true">→</span>
+              </Link>
+            </div>
+          )}
+        </section>
       )}
 
-      {/* Fullscreen Modal */}
       <ImageLightbox
         src={isFullscreen ? displayImage : null}
-        alt={glaze.displayName}
+        alt={heroAlt}
         isOpen={isFullscreen && !!displayImage}
         onClose={() => setIsFullscreen(false)}
+        onPrev={photoCount > 1 ? () => flipPhoto(-1) : undefined}
+        onNext={photoCount > 1 ? () => flipPhoto(1) : undefined}
+        footer={shownCaption || glaze.displayName}
       />
 
-      {/* Add to Collection / Piece */}
+      <ConfirmDialog
+        open={deletingResultId !== null}
+        busy={isDeleting}
+        busyLabel="Deleting…"
+        tone="danger"
+        title="Delete this result?"
+        description="Its photos and notes are removed from this glaze for everyone."
+        confirmLabel="Delete result"
+        onCancel={() => setDeletingResultId(null)}
+        onConfirm={() => {
+          if (deletingResultId) void handleDeleteResult(deletingResultId);
+        }}
+      />
+
       <AddToContainerModal
         kind="collection"
         isOpen={isAddToCollectionOpen}
@@ -744,7 +633,6 @@ export function GlazeDetailPage() {
         itemType="glaze"
         itemId={glaze.id}
         itemName={glaze.displayName}
-        triggerRef={addToCollectionTriggerRef}
       />
       <AddToContainerModal
         kind="piece"
@@ -753,8 +641,51 @@ export function GlazeDetailPage() {
         itemType="glaze"
         itemId={glaze.id}
         itemName={glaze.displayName}
-        triggerRef={addToPieceTriggerRef}
       />
     </PageLayout>
   );
+}
+
+const LIST_LABELS: Record<string, string> = {
+  "/glazes": "Glazes",
+  "/glazes/shop": "Shop",
+};
+
+/** Where Back goes: the list this page was opened from, else the catalog. */
+function readBackTarget(state: unknown): {
+  fromList: string | null;
+  href: string;
+  label: string;
+} {
+  const fromList =
+    state && typeof state === "object" && "fromList" in state
+      ? (state as { fromList?: unknown }).fromList
+      : null;
+  if (typeof fromList === "string" && fromList in LIST_LABELS) {
+    return { fromList, href: fromList, label: LIST_LABELS[fromList] };
+  }
+  return { fromList: null, href: "/glazes", label: "Glazes" };
+}
+
+/**
+ * A photo's firing details from its metadata, or its alt text. An alt that
+ * only repeats the glaze's name says nothing more, so it's dropped.
+ */
+function describeImage(image: GlazeImage, form: "short" | "long", glazeName: string): string | null {
+  const parts = [
+    image.cone && `Cone ${image.cone}`,
+    image.atmosphere &&
+      (form === "short"
+        ? image.atmosphere === "reduction" ? "red." : "ox."
+        : image.atmosphere === "reduction" ? "Reduction" : "Oxidation"),
+    image.clayBody && image.clayBody.replace("-", " "),
+    form === "long" && image.coats && `${image.coats} coats`,
+    image.comboType && image.comboGlaze && `${image.comboType} ${image.comboGlaze}`,
+  ].filter(Boolean);
+  // Long labels only use structured data when it has cone, clay or combo info.
+  const structured =
+    form === "short" || image.cone || image.clayBody || image.comboType;
+  if (structured && parts.length > 0) return parts.join(" · ");
+  const caption = cleanCaption(image.alt);
+  return caption && caption.toLowerCase() !== glazeName.toLowerCase() ? caption : null;
 }

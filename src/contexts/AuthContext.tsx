@@ -25,7 +25,7 @@ import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { auth, db } from "../lib/firebase";
 import { formatAuthError } from "../lib/authErrors";
 import type { Profile } from "../types/firestore";
-import { AuthContext, type AuthContextType } from "./auth-context";
+import { AuthContext, type AuthContextType, type SignupError } from "./auth-context";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -67,7 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     password: string,
     displayName: string,
     inviteCode: string,
-  ): Promise<{ error: Error | null }> => {
+  ): Promise<{ error: SignupError | null }> => {
     try {
       const res = await fetch("/api/auth/signup", {
         method: "POST",
@@ -76,7 +76,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       const json = await res.json();
       if (!res.ok) {
-        return { error: new Error(json.error || "Signup failed") };
+        return {
+          error: Object.assign(new Error(json.error || "Check your connection and try again."), {
+            field: json.field as SignupError["field"],
+          }),
+        };
       }
       // Server created the user; now sign in to establish Firebase auth state
       const cred = await signInWithEmailAndPassword(auth, email, password);
@@ -90,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return { error: null };
     } catch (err) {
-      return { error: new Error(formatAuthError(err, "Signup failed")) };
+      return { error: new Error(formatAuthError(err)) };
     }
   };
 
@@ -103,7 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await signInWithEmailAndPassword(auth, email, password);
       return { error: null };
     } catch (err) {
-      return { error: new Error(formatAuthError(err, "Sign in failed")) };
+      return { error: new Error(formatAuthError(err)) };
     }
   };
 
@@ -124,7 +128,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await sendPasswordResetEmail(auth, email);
       return { error: null };
     } catch (err) {
-      return { error: new Error(formatAuthError(err, "Password reset failed")) };
+      return { error: new Error(formatAuthError(err)) };
     }
   };
 
@@ -140,7 +144,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { error: null };
     } catch (err) {
       return {
-        error: new Error(formatAuthError(err, "Could not send verification email")),
+        error: new Error(formatAuthError(err)),
       };
     }
   };
@@ -160,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return { error: null };
     } catch (err) {
-      return { error: new Error(formatAuthError(err, "Update failed")) };
+      return { error: new Error(formatAuthError(err)) };
     }
   };
 
@@ -183,7 +187,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await verifyBeforeUpdateEmail(user, newEmail);
       return { error: null };
     } catch (err) {
-      return { error: new Error(formatAuthError(err, "Email update failed")) };
+      return { error: new Error(formatAuthError(err)) };
     }
   };
 
@@ -204,7 +208,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await firebaseUpdatePassword(user, newPassword);
       return { error: null };
     } catch (err) {
-      return { error: new Error(formatAuthError(err, "Password update failed")) };
+      return { error: new Error(formatAuthError(err)) };
     }
   };
 
@@ -221,12 +225,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       const json = await res.json();
       if (!res.ok) {
-        return { error: new Error(json.error || "Failed to delete account") };
+        return { error: new Error(res.status < 500 && json.error ? json.error : "Check your connection and try again.") };
       }
       await firebaseSignOut(auth);
       return { error: null };
     } catch (err) {
-      return { error: new Error(formatAuthError(err, "Failed to delete account")) };
+      return { error: new Error(formatAuthError(err)) };
     }
   };
 

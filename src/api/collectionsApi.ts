@@ -71,13 +71,19 @@ function genId(): string {
 // Public API
 // =============================================================================
 
-export async function getCollections(userId?: string): Promise<Collection[]> {
+export async function getCollections(
+  userId?: string,
+  { throwOnError = false }: { throwOnError?: boolean } = {},
+): Promise<Collection[]> {
   if (!userId) return readLocal();
   try {
     const res = await fetch(`/api/collections/${userId}`);
     if (!res.ok) throw new Error("Failed to fetch collections");
     return pickList(await res.json());
   } catch (error) {
+    // The Collections page shows a failed load as an error with Try again,
+    // never as "No collections yet"; pickers keep the quiet fallback.
+    if (throwOnError) throw error;
     console.error("Error fetching collections from server:", error);
     return [];
   }

@@ -35,9 +35,9 @@ test("anonymous visitors see piece content but cannot mutate it", async ({
   await expect(page.getByText("View only")).toBeVisible();
   await expect(page.getByRole("button", { name: "View Bisqueware photo 1" })).toBeVisible();
   await expect(page.getByText("Public stage notes")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Glaze Plan" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Glaze plan" })).toBeVisible();
   await expect(page.getByRole("link", { name: "SC-27 Sour Apple" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Glaze Inspo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Glaze inspo" })).toBeVisible();
   await expect(page.getByRole("link", { name: "HF-56 Red Gloss" })).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Edit details" })).toHaveCount(0);

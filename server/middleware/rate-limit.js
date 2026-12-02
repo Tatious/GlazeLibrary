@@ -43,3 +43,12 @@ export const peopleSearchLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many searches. Try again in a few minutes." },
 });
+
+/** 30 lookups / 15 min / IP for the public invite-link preview. */
+export const inviteLookupLimiter = rateLimit({
+  windowMs: FIFTEEN_MIN,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many requests. Try again in a few minutes." },
+});

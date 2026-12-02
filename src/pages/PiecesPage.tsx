@@ -1,10 +1,29 @@
 /**
  * Pieces Page
- * Lists the user's pottery pieces grouped by stage
+ * The user's pottery pieces grouped by stage, plus invitations to edit
+ * other people's pieces and the pieces shared with them.
  */
 
-import { useState, useEffect } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useState, useEffect, useId } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Avatar,
+  Button,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogSurface,
+  Disclosure,
+  EmptyState,
+  Ledger,
+  Notice,
+  PageHeader,
+  Panel,
+  SegmentedControl,
+  TextField,
+  useLoadingGate,
+} from "@tatious/ui";
+import { describeFailure } from "../lib/failure";
 import { useRequireAuth } from "../hooks/useRequireAuth";
 import {
   useCreatePiece,
@@ -12,37 +31,59 @@ import {
   useRespondToPieceInvitation,
 } from "../hooks/usePieces";
 import { PageLayout } from "../components/PageLayout";
-import { EmptyState } from "../components/EmptyState";
-import { Spinner } from "../components/Spinner";
-import { Alert } from "../components/Alert";
-import { Modal } from "../components/Modal";
-import { Input } from "../components/Input";
-import { Camera, ChevronRight, Droplet, Flame, Plus, Pottery, Sparkles } from "../components/Icons";
+import { PieceCard } from "../components/piece/PieceCard";
+import { CardsSkeleton } from "../components/CardsSkeleton";
+import { LoadError } from "../components/LoadError";
+import { AddIcon, GlazeVesselIcon, KilnFlameIcon, PeopleIcon, WetClayIcon } from "@tatious/icons";
 import type { PotteryPiece, PieceStage } from "../types/models";
-import { STAGE_LABELS, STAGE_BADGE_COLORS } from "../lib/pieceStages";
-import { UserAvatar } from "../components/UserAvatar";
-import type { UserSummary } from "../types/models";
+import { STAGE_LABELS } from "../lib/pieceStages";
 
 const STAGE_ORDER: PieceStage[] = ["greenware", "bisqueware", "fired"];
+type StageFilter = "all" | PieceStage;
 
-function StageIcon({ stage }: { stage: PieceStage }) {
-  if (stage === "greenware") {
-    return <Droplet />;
-  }
-  if (stage === "bisqueware") {
-    return <Flame />;
-  }
+function isStageFilter(value: string | null): value is StageFilter {
+  return value === "all" || STAGE_ORDER.includes(value as PieceStage);
+}
+
+function StageIcon({ stage, size = 16 }: { stage: PieceStage; size?: number }) {
+  if (stage === "greenware") return <WetClayIcon size={size} />;
+  if (stage === "bisqueware") return <KilnFlameIcon size={size} />;
   // Fired: sparkles for the glazed, finished surface.
-  return <Sparkles />;
+  return <GlazeVesselIcon size={size} />;
+}
+
+function PieceGroup({
+  title,
+  icon,
+  pieces,
+  children,
+}: {
+  title: string;
+  icon?: React.ReactNode;
+  pieces: number;
+  children: React.ReactNode;
+}) {
+  const headingId = useId();
+  return (
+    <section className="pieces-group" aria-labelledby={headingId}>
+      <div className="pieces-group__header">
+        {icon}
+        <h2 id={headingId}>{title}</h2>
+        <span className="pieces-group__count">{pieces}</span>
+      </div>
+      <ul className="ds-cards pieces-cards">{children}</ul>
+    </section>
+  );
 }
 
 export function PiecesPage() {
   const { user, isLoading: authLoading } = useRequireAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   // React Query caches the list, so navigating back renders instantly from
   // cache instead of re-fetching + flashing a spinner every visit.
-  const { data: pieceData, isLoading } = useMyPieces();
+  const { data: pieceData, isLoading, isError, refetch, isRefetching } = useMyPieces();
   const pieces = pieceData?.owned ?? [];
   const sharedPieces = pieceData?.shared ?? [];
   const invitations = pieceData?.invitations ?? [];
@@ -54,16 +95,39 @@ export function PiecesPage() {
   const [newPieceName, setNewPieceName] = useState("");
   const [newPieceClayBody, setNewPieceClayBody] = useState("");
   const [newPieceWeight, setNewPieceWeight] = useState("");
+  const [newPieceStage, setNewPieceStage] = useState<PieceStage>("greenware");
   const [createError, setCreateError] = useState<string | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
-  const [respondingInvitationId, setRespondingInvitationId] = useState<string | null>(null);
+  // Which invitation is being answered, and how: only the pressed button
+  // shows busy (and keeps focus); its sibling is the one that's disabled.
+  const [responding, setResponding] = useState<{
+    pieceId: string;
+    action: "accept" | "reject";
+  } | null>(null);
   const [invitationError, setInvitationError] = useState<string | null>(null);
+  const stageParam = searchParams.get("stage");
+  const stageFilter: StageFilter = isStageFilter(stageParam) ? stageParam : "all";
 
   useEffect(() => {
     if ((location.state as { openNewPieceModal?: boolean } | null)?.openNewPieceModal) {
       navigate(location.pathname, { replace: true, state: null });
     }
   }, [location.state, location.pathname, navigate]);
+
+  const setStageFilter = (next: StageFilter) => {
+    const params = new URLSearchParams(searchParams);
+    if (next === "all") params.delete("stage");
+    else params.set("stage", next);
+    setSearchParams(params, { replace: true });
+  };
+
+  const closeNewPiece = () => {
+    setShowNewPieceModal(false);
+    setNewPieceName("");
+    setNewPieceClayBody("");
+    setNewPieceWeight("");
+    setNewPieceStage("greenware");
+    setCreateError(null);
+  };
 
   const handleCreatePiece = async () => {
     if (!newPieceName.trim() || createPiece.isPending || !user) return;
@@ -73,35 +137,49 @@ export function PiecesPage() {
         name: newPieceName.trim(),
         clayBody: newPieceClayBody.trim() || null,
         weight: newPieceWeight.trim() || null,
+        currentStage: newPieceStage,
       });
-      setShowNewPieceModal(false);
-      setNewPieceName("");
-      setNewPieceClayBody("");
-      setNewPieceWeight("");
+      closeNewPiece();
       navigate(`/pieces/${piece.id}`);
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "Failed to create piece");
+      setCreateError(describeFailure(err, "Your entries are still here. Check your connection and try again."));
     }
   };
 
   const handleInvitation = async (pieceId: string, action: "accept" | "reject") => {
-    setRespondingInvitationId(pieceId);
+    if (responding) return;
+    setResponding({ pieceId, action });
     setInvitationError(null);
     try {
       await respondToInvitation.mutateAsync({ id: pieceId, action });
     } catch (error) {
-      setInvitationError(
-        error instanceof Error ? error.message : "Could not respond to the invitation",
-      );
+      setInvitationError(describeFailure(error));
     } finally {
-      setRespondingInvitationId(null);
+      setResponding(null);
     }
   };
 
-  if (authLoading || isLoading) {
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(authLoading || isLoading);
+  if (pageGate.holding || authLoading || isLoading) {
     return (
-      <PageLayout maxWidth="7xl" padY="8">
-        <Spinner size="md" />
+      <PageLayout maxWidth="wide">
+        <PageHeader title="Pieces" />
+        <CardsSkeleton count={6} label="Loading pieces" />
+      </PageLayout>
+    );
+  }
+
+  // A failed load is an error with Try again, never "No pieces yet".
+  if (isError && !pieceData) {
+    return (
+      <PageLayout maxWidth="wide">
+        <PageHeader title="Pieces" />
+        <LoadError
+          title="Pieces not loaded"
+          onRetry={() => void refetch()}
+          retrying={isRefetching}
+        />
       </PageLayout>
     );
   }
@@ -109,7 +187,6 @@ export function PiecesPage() {
   const activePieces = pieces.filter((p) => !p.isArchived);
   const archivedPieces = pieces.filter((p) => p.isArchived);
 
-  // Group active pieces by currentStage
   const grouped: Record<PieceStage, PotteryPiece[]> = {
     greenware: [],
     bisqueware: [],
@@ -119,367 +196,231 @@ export function PiecesPage() {
     grouped[piece.currentStage].push(piece);
   }
 
-  const stagesWithPieces = STAGE_ORDER.filter((s) => grouped[s].length > 0);
+  const visibleStages = STAGE_ORDER.filter(
+    (stage) => grouped[stage].length > 0 && (stageFilter === "all" || stageFilter === stage),
+  );
   const isEmpty =
     activePieces.length === 0 && sharedPieces.length === 0 && invitations.length === 0;
+  // The subtitle is live state: how many pieces, and how many are fired.
+  const piecesSummary = [
+    activePieces.length > 0 && `${activePieces.length} piece${activePieces.length === 1 ? "" : "s"}`,
+    grouped.fired.length > 0 && `${grouped.fired.length} fired`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const newPieceButton = (label: string) => (
+    <Button onClick={() => setShowNewPieceModal(true)}>
+      <AddIcon />
+      {label}
+    </Button>
+  );
 
   return (
-    <PageLayout maxWidth="7xl" padY="8">
-      {/* Header. Compact "+" icon button on the right keeps the header on
-          one row at every viewport width, mirroring the profile sections. */}
-      <div className="flex items-center justify-between gap-3 mb-6">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold text-clay-800 dark:text-clay-200">Pieces</h1>
-          <p className="text-sm text-clay-500 dark:text-clay-400 mt-0.5">
-            Track your pottery from clay to kiln
-          </p>
-        </div>
-        {/* Header action hidden when empty — the empty-state still owns
-            the discovery CTA (Log your first piece). */}
-        {!isEmpty && (
-          <button
-            onClick={() => setShowNewPieceModal(true)}
-            aria-label="New piece"
-            title="New piece"
-            className="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 text-white transition-colors"
-          >
-            <Plus />
-          </button>
-        )}
-      </div>
+    <PageLayout maxWidth="wide" className={pageGate.settle ? "gl-page-arrive" : undefined}>
+      <PageHeader
+        title="Pieces"
+        description={piecesSummary || undefined}
+        actions={isEmpty ? undefined : newPieceButton("New piece")}
+      />
 
       {invitations.length > 0 && (
-        <section className="mb-8" aria-labelledby="piece-invitations-heading">
-          <div className="flex items-center gap-2 mb-3">
-            <h2 id="piece-invitations-heading" className="text-lg font-semibold text-clay-800 dark:text-clay-200">
-              Invitations
-            </h2>
-            <span className="text-sm text-clay-400 dark:text-earth-500">{invitations.length}</span>
-          </div>
-          {invitationError && <Alert variant="error" className="mb-3">{invitationError}</Alert>}
-          <div className="divide-y divide-clay-200 dark:divide-earth-600 border-y border-clay-200 dark:border-earth-600">
-            {invitations.map(({ piece, owner }) => {
-              const isResponding = respondingInvitationId === piece.id;
-              return (
-                <div key={piece.id} className="flex flex-col sm:flex-row sm:items-center gap-3 py-4">
-                  <UserAvatar
-                    name={owner.displayName}
-                    photoDataUrl={owner.photoDataUrl}
-                    className="w-10 h-10 text-sm"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-clay-800 dark:text-clay-200 truncate">{piece.name}</p>
-                    <p className="text-sm text-clay-500 dark:text-clay-400">
-                      {owner.displayName} invited you to edit
-                    </p>
-                  </div>
-                  <div className="flex gap-2 sm:shrink-0">
-                    <button
-                      type="button"
-                      disabled={isResponding}
+        <Panel title="Invitations" flush>
+          {invitationError && (
+            <Notice tone="danger" title="Invitation not answered" className="pieces-panel-notice">{invitationError}</Notice>
+          )}
+          <Ledger
+            ariaLabel="Piece invitations"
+            items={invitations.map(({ piece, owner }) => {
+              const busy = responding?.pieceId === piece.id ? responding.action : null;
+              return {
+                id: piece.id,
+                leading: (
+                  <Avatar name={owner.displayName} src={owner.photoDataUrl ?? undefined} size="md" />
+                ),
+                title: piece.name,
+                meta: `${owner.displayName} invited you to edit`,
+                actions: (
+                  <span className="pieces-actions">
+                    <Button
+                      size="sm"
+                      loading={busy === "accept"}
+                      loadingLabel="Accepting…"
+                      disabled={busy === "reject"}
                       onClick={() => void handleInvitation(piece.id, "accept")}
-                      className="px-3 py-1.5 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 text-white text-sm font-medium disabled:opacity-50"
                     >
                       Accept
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isResponding}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={busy === "reject"}
+                      loadingLabel="Declining…"
+                      disabled={busy === "accept"}
                       onClick={() => void handleInvitation(piece.id, "reject")}
-                      className="px-3 py-1.5 rounded-lg border border-clay-300 dark:border-earth-600 text-clay-700 dark:text-clay-300 text-sm font-medium hover:bg-clay-50 dark:hover:bg-earth-700 disabled:opacity-50"
                     >
                       Decline
-                    </button>
-                  </div>
-                </div>
-              );
+                    </Button>
+                  </span>
+                ),
+              };
             })}
-          </div>
-        </section>
+          />
+        </Panel>
+      )}
+
+      {isEmpty && (
+        <Panel className="pieces-empty">
+          <EmptyState
+            centered
+            title="No pieces yet"
+            description="Log your first piece to track it through greenware, bisqueware, and the final firing."
+            action={newPieceButton("Log your first piece")}
+          />
+        </Panel>
+      )}
+
+      {activePieces.length > 0 && (
+        <div className="pieces-list">
+          <SegmentedControl<StageFilter>
+            ariaLabel="Show pieces at stage"
+            className="pieces-filter"
+            value={stageFilter}
+            onValueChange={setStageFilter}
+            options={[
+              { value: "all", label: "All" },
+              ...STAGE_ORDER.map((stage) => ({
+                value: stage,
+                label: STAGE_LABELS[stage],
+                icon: <StageIcon stage={stage} />,
+              })),
+            ]}
+          />
+
+          {visibleStages.map((stage) => (
+            <PieceGroup
+              key={stage}
+              title={STAGE_LABELS[stage]}
+              icon={<StageIcon stage={stage} size={20} />}
+              pieces={grouped[stage].length}
+            >
+              {grouped[stage].map((piece) => (
+                <PieceCard key={piece.id} piece={piece} />
+              ))}
+            </PieceGroup>
+          ))}
+
+          {visibleStages.length === 0 && stageFilter !== "all" && (
+            <EmptyState
+              title={`Nothing at ${STAGE_LABELS[stageFilter].toLowerCase()} right now`}
+              description="Pieces show up here when they reach this stage."
+              action={
+                <Button variant="secondary" size="sm" onClick={() => setStageFilter("all")}>
+                  Show all pieces
+                </Button>
+              }
+            />
+          )}
+        </div>
       )}
 
       {sharedPieces.length > 0 && (
-        <section className="mb-8" aria-labelledby="shared-pieces-heading">
-          <div className="flex items-center gap-2 mb-3">
-            <h2 id="shared-pieces-heading" className="text-lg font-semibold text-clay-800 dark:text-clay-200">
-              Shared with you
-            </h2>
-            <span className="text-sm text-clay-400 dark:text-earth-500">{sharedPieces.length}</span>
-          </div>
-          <div className="grid grid-cols-2 xsl:grid-cols-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
-            {sharedPieces.map(({ piece, owner }) => (
-              <PieceCard key={piece.id} piece={piece} owner={owner} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Empty state. `variant="bare"` so it doesn't render as a separate
-          floating card — the page already provides the surface. */}
-      {isEmpty && (
-        <EmptyState
-          variant="bare"
-          icon={<Pottery size="2xl" strokeWidth={1.5} />}
-          title="No pieces yet"
-          description="Log your first piece to track it through greenware, bisqueware, and the final firing."
-          action={
-            <button
-              onClick={() => setShowNewPieceModal(true)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 text-white font-medium transition-colors border border-terracotta-700"
-            >
-              <Plus />
-              Log your first piece
-            </button>
-          }
-        />
-      )}
-
-      {/* Pieces grouped by stage */}
-      {!isEmpty && (
-        <div className="space-y-6">
-          {stagesWithPieces.map((stage) => (
-            <section key={stage}>
-              <div className="flex items-center gap-2 mb-3">
-                <span className="text-clay-500 dark:text-clay-400">
-                  <StageIcon stage={stage} />
-                </span>
-                <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-200">
-                  {STAGE_LABELS[stage]}
-                </h2>
-                <span className="text-sm text-clay-400 dark:text-earth-500">
-                  {grouped[stage].length}
-                </span>
-              </div>
-              {/* 2 cols on mobile portrait, 4 on landscape phones (xsl),
-                  3 on tablet, 4 on laptop, 5 on desktop. Cards stay
-                  content-dense rather than turning into giant blocks
-                  once the page max-width opens up on wider screens. */}
-              <div className="grid grid-cols-2 xsl:grid-cols-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
-                {grouped[stage].map((piece) => (
-                  // Stage badge is hidden when the grid is grouped by stage —
-                  // the section heading already says "Greenware" / "Fired".
-                  <PieceCard key={piece.id} piece={piece} hideStage />
-                ))}
-              </div>
-            </section>
+        <PieceGroup title="Shared with you" icon={<PeopleIcon />} pieces={sharedPieces.length}>
+          {sharedPieces.map(({ piece, owner }) => (
+            <PieceCard key={piece.id} piece={piece} owner={owner} showStage />
           ))}
-
-          {/* Empty stages — show if all stages are empty but pieces exist (edge case handled above) */}
-          {stagesWithPieces.length === 0 && (
-            <p className="text-clay-500 dark:text-clay-400 text-center py-8">
-              No active pieces
-            </p>
-          )}
-        </div>
+        </PieceGroup>
       )}
 
-      {/* Archived section */}
       {archivedPieces.length > 0 && (
-        <div className="mt-10">
-          <button
-            onClick={() => setShowArchived((v) => !v)}
-            className="flex items-center gap-2 text-sm text-clay-500 dark:text-clay-400 hover:text-clay-700 dark:hover:text-clay-300 transition-colors mb-3"
-          >
-            <ChevronRight
-              className={`w-4 h-4 transition-transform ${showArchived ? "rotate-90" : ""}`}
-            />
-            Archived ({archivedPieces.length})
-          </button>
-
-          {showArchived && (
-            <div className="grid grid-cols-2 xsl:grid-cols-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
-              {archivedPieces.map((piece) => (
-                <PieceCard key={piece.id} piece={piece} archived />
-              ))}
-            </div>
-          )}
-        </div>
+        <Disclosure summary="Archived" meta={archivedPieces.length} className="pieces-archived">
+          <ul className="ds-cards pieces-cards">
+            {archivedPieces.map((piece) => (
+              <PieceCard key={piece.id} piece={piece} archived />
+            ))}
+          </ul>
+        </Disclosure>
       )}
 
-      {/* New Piece Modal */}
-      <Modal
-        isOpen={showNewPieceModal}
-        onClose={() => {
-          setShowNewPieceModal(false);
-          setNewPieceName("");
-          setNewPieceClayBody("");
-          setNewPieceWeight("");
-          setCreateError(null);
-        }}
-        title="New Piece"
-        footer={
-          <>
-            <button
-              onClick={() => {
-                setShowNewPieceModal(false);
-                setNewPieceName("");
-                setNewPieceClayBody("");
-                setNewPieceWeight("");
-                setCreateError(null);
-              }}
-              className="px-4 py-2 rounded-lg border-2 border-clay-300 dark:border-earth-600 text-clay-700 dark:text-clay-300 font-medium hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleCreatePiece}
-              disabled={!newPieceName.trim() || createPiece.isPending}
-              className="px-4 py-2 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 text-white font-medium transition-colors border border-terracotta-700 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {createPiece.isPending ? "Creating..." : "Create"}
-            </button>
-          </>
-        }
+      <DialogSurface
+        open={showNewPieceModal}
+        onClose={closeNewPiece}
+        tier="task"
+        ariaLabelledBy="new-piece-title"
+        busy={createPiece.isPending}
       >
-        {createError && (
-          <Alert className="mb-4">{createError}</Alert>
-        )}
-
-        <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-clay-700 dark:text-clay-300 mb-1">
-              Name *
-            </label>
-            <Input
-              tone="terracotta"
-              inputSize="sm"
+        <DialogHeader
+          title="New piece"
+          titleId="new-piece-title"
+          description="Add photos and glazes as it goes."
+          onClose={closeNewPiece}
+        />
+        <form
+          className="contents"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleCreatePiece();
+          }}
+        >
+          <DialogBody>
+            {createError && <Notice tone="danger" title="Piece not created">{createError}</Notice>}
+            <TextField
+              label="Name"
+              placeholder="e.g. Tall mug, small bowl"
               value={newPieceName}
               onChange={(e) => setNewPieceName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleCreatePiece()}
-              placeholder="e.g. Tall mug, Small bowl"
+              required
               autoFocus
             />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-clay-700 dark:text-clay-300 mb-1">
-              Clay body <span className="text-clay-400 font-normal">(optional)</span>
-            </label>
-            <Input
-              tone="terracotta"
-              inputSize="sm"
+            <div className="np-stage">
+              <span className="np-stage__label" id="new-piece-stage-label">
+                Stage
+              </span>
+              <SegmentedControl<PieceStage>
+                ariaLabelledBy="new-piece-stage-label"
+                fill
+                value={newPieceStage}
+                onValueChange={setNewPieceStage}
+                options={STAGE_ORDER.map((stage) => ({
+                  value: stage,
+                  label: STAGE_LABELS[stage],
+                  icon: <StageIcon stage={stage} />,
+                }))}
+              />
+              {newPieceStage !== "greenware" && (
+                <span className="np-stage__hint">
+                  Earlier stages count as done, without a date.
+                </span>
+              )}
+            </div>
+            <TextField
+              label="Clay body"
+              hint="Optional, e.g. stoneware or porcelain"
               value={newPieceClayBody}
               onChange={(e) => setNewPieceClayBody(e.target.value)}
-              placeholder="e.g. Stoneware, Porcelain"
             />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-clay-700 dark:text-clay-300 mb-1">
-              Weight <span className="text-clay-400 font-normal">(grams/ounces, optional)</span>
-            </label>
-            <Input
-              tone="terracotta"
-              inputSize="sm"
+            <TextField
+              label="Weight"
+              hint="Optional, in grams or ounces, e.g. 250g or 8 oz"
               value={newPieceWeight}
               onChange={(e) => setNewPieceWeight(e.target.value)}
-              placeholder="e.g. 250g or 8 oz"
             />
-          </div>
-        </div>
-      </Modal>
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="dismiss"
+              disabled={createPiece.isPending}
+              onClick={closeNewPiece}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!newPieceName.trim()} loading={createPiece.isPending} loadingLabel="Creating…">
+              Create piece
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogSurface>
     </PageLayout>
-  );
-}
-
-function PieceCard({
-  piece,
-  archived,
-  hideStage,
-  owner,
-}: {
-  piece: PotteryPiece;
-  archived?: boolean;
-  owner?: UserSummary;
-  /** Set to true when the parent grid groups by stage — prevents the
-      floating stage badge from duplicating the section heading. */
-  hideStage?: boolean;
-}) {
-  // Get the most recent photo from any stage
-  const latestPhoto = piece.stageRecords
-    .flatMap((r) => r.photos)
-    .slice(-1)[0];
-
-  const glazeCount = piece.glazes.length;
-
-  return (
-    <Link
-      to={`/pieces/${piece.id}`}
-      className={`group block rounded-xl overflow-hidden border-2 transition-all bg-white dark:bg-earth-800 ${
-        archived
-          ? "border-clay-200 dark:border-earth-700 opacity-60 hover:opacity-100"
-          : "border-clay-200 dark:border-earth-600 hover:border-terracotta-300 dark:hover:border-terracotta-600"
-      }`}
-    >
-      {/* Photo. Stays square so the card stays compact in a 2-col mobile
-          grid; the name + meta sit on a solid strip below where they can
-          wrap freely without fighting a busy photo background. */}
-      <div className="relative aspect-square bg-clay-100 dark:bg-earth-700">
-        {latestPhoto ? (
-          <img
-            src={latestPhoto}
-            alt={piece.name}
-            className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-          />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Camera
-              className="w-12 h-12 text-clay-300 dark:text-earth-600"
-              strokeWidth={1.5}
-            />
-          </div>
-        )}
-
-        {/* Stage badge — floats top-right. Hidden when the parent grid
-            groups by stage (the section heading owns that info) or when
-            the piece is archived (the archived tint conveys state). */}
-        {!archived && !hideStage && (
-          <span
-            className={`absolute top-2 right-2 text-xs px-2 py-0.5 rounded-full font-medium shadow-sm ${STAGE_BADGE_COLORS[piece.currentStage]}`}
-          >
-            {STAGE_LABELS[piece.currentStage]}
-          </span>
-        )}
-        {archived && (
-          <span className="absolute top-2 right-2 text-xs px-2 py-0.5 rounded-full font-medium bg-clay-900/70 text-white">
-            Archived
-          </span>
-        )}
-      </div>
-
-      {/* Name + meta strip. Solid background, name wraps to two lines, each
-          piece of meta gets its own line so they read cleanly even when both
-          are present. */}
-      <div className="p-3">
-        <p className="font-semibold text-clay-800 dark:text-clay-100 text-sm leading-snug line-clamp-2 group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400">
-          {piece.name}
-        </p>
-        {owner && (
-          <div className="mt-2 flex items-center gap-1.5 min-w-0">
-            <UserAvatar
-              name={owner.displayName}
-              photoDataUrl={owner.photoDataUrl}
-              className="w-5 h-5 text-[9px]"
-            />
-            <span className="text-xs text-clay-500 dark:text-clay-400 truncate">
-              {owner.displayName}
-            </span>
-          </div>
-        )}
-        {piece.clayBody && (
-          <p className="text-xs text-clay-500 dark:text-clay-400 mt-1 line-clamp-1">
-            {piece.clayBody}
-          </p>
-        )}
-        {piece.weight != null && piece.weight !== "" && (
-          <p className="text-xs text-clay-500 dark:text-clay-400 mt-0.5">
-            {piece.weight}
-          </p>
-        )}
-        {glazeCount > 0 && (
-          <p className="text-xs text-clay-500 dark:text-clay-400 mt-0.5">
-            {glazeCount} glaze{glazeCount !== 1 ? "s" : ""}
-          </p>
-        )}
-      </div>
-    </Link>
   );
 }

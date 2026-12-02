@@ -1,0 +1,264 @@
+/* shared: app-specific layout and visuals on @tatious/ui tokens (var(--ds-*)).
+ * Layered with the DS components so Tailwind layout utilities still win. */
+@layer components {
+  /* ---------- Label-less inputs (Input / Textarea / PasswordInput without `label`) ---------- */
+  .gl-input {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--ds-control-lg);
+    margin: 0;
+    padding: var(--ds-space-2) var(--ds-space-4);
+    color: var(--ds-ink);
+    /* Printed like every system field (see .ds-field__box): raised paper inside the toned edge. */
+    background: var(--ds-field-fill);
+    border: var(--ds-stroke-hair) solid var(--ds-field-edge);
+    border-radius: var(--ds-radius-md);
+    box-shadow: none;
+    font: inherit;
+    font-size: var(--ds-type-body);
+    line-height: var(--ds-type-body-line);
+    caret-color: var(--ds-ink);
+    outline: none;
+    appearance: none;
+    transition: background-color var(--ds-duration-press) ease, border-color var(--ds-duration-press) ease, box-shadow var(--ds-duration-press) ease;
+  }
+
+  .gl-input--sm { min-height: var(--ds-control-md); padding-block: var(--ds-space-1); }
+  textarea.gl-input { min-height: 4.5rem; resize: vertical; }
+  .gl-input::placeholder { color: var(--ds-ink-faint); opacity: 1; }
+  @media (hover: hover) {
+    .gl-input:hover:not(:disabled, :focus) { border-color: var(--ds-ink); }
+  }
+
+  .gl-input:focus,
+  .gl-input:focus-visible {
+    border-color: var(--ds-ink);
+    box-shadow: inset 0 0 0 1px var(--ds-ink);
+    outline: none;
+  }
+
+  .gl-input[aria-invalid='true'] { border-color: var(--ds-danger); box-shadow: inset 0 0 0 1px var(--ds-danger); }
+  .gl-input[aria-invalid='true']:focus { box-shadow: inset 0 0 0 2px var(--ds-danger); }
+
+  /* Disabled inputs are ghosted like system fields: their own look at 42 %. */
+  .gl-input:disabled {
+    opacity: var(--ds-disabled-ghost);
+    box-shadow: none;
+    cursor: not-allowed;
+  }
+
+  input.gl-input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+  input.gl-input[type='number']::-webkit-inner-spin-button,
+  input.gl-input[type='number']::-webkit-outer-spin-button { appearance: none; margin: 0; }
+
+  /* Password: the show/hide toggle sits inside the box. */
+  .gl-password { position: relative; min-width: 0; }
+  .gl-password > .gl-input { padding-right: calc(var(--ds-control-sm) + var(--ds-space-3)); }
+
+  .gl-password__toggle {
+    position: absolute;
+    top: 50%;
+    right: var(--ds-space-2);
+    translate: 0 -50%;
+  }
+
+  .ds-field__unit .gl-password__toggle { position: static; width: var(--ds-control-xs); height: var(--ds-control-xs); translate: none; }
+  .ds-field__unit:has(.gl-password__toggle) { display: inline-grid; padding-bottom: 0; }
+
+  /* ---------- Checkbox ---------- */
+  .gl-checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ds-space-2);
+    min-height: var(--ds-control-sm);
+    color: var(--ds-ink);
+    font-size: var(--ds-type-ui);
+    line-height: var(--ds-type-ui-line);
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .gl-checkbox:has(input:disabled) { color: var(--ds-ink-faint); cursor: not-allowed; }
+  .gl-checkbox--sm .ds-check { width: 1rem; height: 1rem; border-radius: 0.3125rem; }
+  .gl-checkbox--sm .ds-check::after { width: 0.3125rem; height: 0.5625rem; }
+
+  /* ---------- Empty state ---------- */
+  .gl-empty { display: grid; justify-items: center; text-align: center; }
+  .gl-empty--card { padding: var(--ds-space-6) var(--ds-space-5); }
+  .gl-empty__icon { display: inline-grid; place-items: center; margin-bottom: calc(-1 * var(--ds-space-2)); padding-top: var(--ds-space-6); color: var(--ds-ink-faint); }
+  .gl-empty--compact .gl-empty__icon { padding-top: 0; }
+  .gl-empty--compact .ds-state { padding-block: var(--ds-space-3) 0; }
+  .gl-empty__icon svg { width: 2rem; height: 2rem; }
+  .gl-empty .ds-state__action { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--ds-space-3); }
+
+  /* ---------- Entry paginator ---------- */
+  .gl-paginator {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ds-space-3);
+    margin-bottom: var(--ds-space-3);
+    padding-block: var(--ds-space-1);
+  }
+
+  .gl-paginator__label {
+    min-width: 7rem;
+    color: var(--ds-ink);
+    font-size: var(--ds-type-ui);
+    line-height: var(--ds-type-ui-line);
+    font-weight: var(--ds-weight-semibold);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  /* ---------- Inline confirm (ConfirmAction layout="inline") ---------- */
+  .gl-confirm-inline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ds-space-3);
+  }
+
+  .gl-confirm-inline__message { color: var(--ds-ink); font-size: var(--ds-type-ui); line-height: var(--ds-type-ui-line); font-weight: var(--ds-weight-semibold); }
+  .gl-confirm-inline--danger .gl-confirm-inline__message { color: var(--ds-danger); }
+  .gl-confirm-inline__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ds-space-2); margin-left: auto; }
+  .ds-dialog__body.gl-confirm-body { padding-top: var(--ds-space-6); }
+  .gl-confirm-message { color: var(--ds-ink); font-size: var(--ds-type-body); line-height: var(--ds-type-body-line); }
+
+  /* ---------- Picker surfaces (PickerSurface) ---------- */
+  /* Dialog/sheet tier: the content manages its own scrolling (lists, sticky headers). */
+  .ds-dialog-surface.gl-picker-surface { overflow: hidden; }
+  .gl-picker-surface--stable { height: min(85dvh, 44rem); }
+
+  @media (max-width: 44.9375em), (max-height: 31.1875em) {
+    .gl-picker-surface--stable { height: min(85dvh, calc(100dvh - env(safe-area-inset-top) - var(--ds-space-4))); }
+  }
+
+  .gl-picker-anchored { z-index: 1001; }
+  .ds-choice-panel--anchored.gl-picker-anchored { max-height: none; }
+
+  /* Shared slot layout for simple picker dialogs (PickerPanelBody). */
+  .gl-picker-body { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .gl-picker-body__scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .gl-picker-body__footer { flex: none; border-top: var(--ds-stroke-hair) solid var(--ds-line); }
+
+  /* ---------- Picker rows (PickerRow, Combobox options): DS listbox options ---------- */
+  .gl-picker-row {
+    width: calc(100% - 2 * var(--ds-space-2));
+    margin: 2px var(--ds-space-2);
+    font: inherit;
+    text-align: left;
+    background: transparent;
+    border: 0;
+  }
+
+  .gl-picker-row:focus-visible { outline: var(--ds-stroke) solid var(--ds-focus); outline-offset: -3px; }
+  .gl-picker-row:disabled { color: var(--ds-ink-faint); background: transparent; cursor: not-allowed; }
+  .gl-picker-row[data-active]:not([data-selected]) { box-shadow: inset 0 0 0 var(--ds-stroke-hair) var(--ds-line-strong); }
+  .gl-picker-row__content { display: flex; flex: 1; min-width: 0; align-items: center; gap: var(--ds-space-3); }
+  .gl-picker-row[data-selected] :is(p, span) { color: inherit; }
+
+  /* ---------- Combobox ---------- */
+  .gl-combobox { position: relative; display: grid; min-width: 0; gap: var(--ds-space-1); align-content: start; }
+  .gl-combobox--inline { display: inline-grid; }
+  .gl-combobox .ds-choice-value { display: flex; align-items: center; gap: var(--ds-space-2); }
+  .gl-combobox--clearable .ds-choice-value { padding-right: calc(var(--ds-control-sm) + var(--ds-space-1)); }
+  .gl-combobox__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .gl-combobox__clear {
+    position: absolute;
+    right: calc(var(--ds-space-3) + 1.125rem + var(--ds-space-2));
+    top: calc(var(--gl-combobox-box, var(--ds-control-md)) / 2);
+    translate: 0 -50%;
+  }
+
+  .gl-combobox--labelled { --gl-combobox-box: var(--ds-control-field); }
+  .gl-combobox .ds-choice-trigger[aria-invalid='true'] { border-color: var(--ds-danger); }
+  .gl-combobox__error { color: var(--ds-danger); font-size: var(--ds-type-caption); line-height: var(--ds-type-caption-line); font-weight: var(--ds-weight-semibold); }
+
+  .gl-combobox-group + .gl-combobox-group > .ds-choice-group { margin-top: var(--ds-space-2); }
+  .gl-combobox-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .gl-combobox-panel .ds-choice-search { margin-bottom: var(--ds-space-2); }
+  .gl-combobox-panel .ds-choice-search:first-child { margin-top: var(--ds-space-3); }
+  .gl-combobox-panel .ds-choice-listbox { flex: 1; }
+  .gl-combobox-panel__title { flex: 1; min-width: 0; font-size: var(--ds-type-panel); line-height: var(--ds-type-panel-line); font-weight: var(--ds-weight-semibold); }
+
+  .gl-combobox-panel__footer {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ds-space-3);
+    padding: var(--ds-space-3) var(--ds-space-4);
+    border-top: var(--ds-stroke-hair) solid var(--ds-line);
+  }
+
+  .gl-combobox-panel__count { color: var(--ds-ink-muted); font-size: var(--ds-type-ui); line-height: var(--ds-type-ui-line); }
+  .gl-combobox-panel__actions { display: flex; gap: var(--ds-space-2); }
+
+  /* Glaze rows: thumbnails on the stage colour, quiet brand labels. */
+  .gl-glaze-thumb {
+    position: relative;
+    display: inline-block;
+    flex: none;
+    overflow: hidden;
+    background: var(--ds-stage);
+    border-radius: var(--ds-radius-sm);
+  }
+
+  .gl-glaze-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .gl-glaze-thumb-stack { display: flex; }
+  .gl-glaze-thumb-stack > * + * { margin-left: -0.5rem; box-shadow: 0 0 0 var(--ds-stroke) var(--ds-surface-raised); }
+  .gl-glaze-option__name { overflow: hidden; margin: 0; font-size: var(--ds-type-ui); line-height: var(--ds-type-ui-line); font-weight: var(--ds-weight-semibold); text-overflow: ellipsis; white-space: nowrap; }
+  .gl-glaze-option__meta { overflow: hidden; margin: 0; color: var(--ds-ink-muted); font-size: var(--ds-type-caption); line-height: var(--ds-type-caption-line); text-overflow: ellipsis; white-space: nowrap; }
+  [data-selected] .gl-glaze-option__meta { color: inherit; }
+
+  .gl-brand-label {
+    flex: none;
+    color: var(--ds-ink-muted);
+    font-size: var(--ds-type-caption);
+    line-height: var(--ds-type-caption-line);
+    font-weight: var(--ds-weight-semibold);
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+  }
+
+  [data-selected] .gl-brand-label { color: inherit; }
+}
+
+/* ---------- Forced colours (Windows contrast themes) ----------
+ * Fills and box-shadows drop out, and Glaze's own selections are fills and
+ * shadows. Print them like the system prints its own: Highlight outlines and
+ * discs for what's chosen, CanvasText for what's done. */
+@media (forced-colors: active) {
+  .gl-thumb:is([aria-current='true'], [aria-pressed='true']) {
+    outline: 4px solid Highlight;
+    outline-offset: 3px;
+  }
+
+  .glaze-card--selectable[aria-pressed='true'],
+  button.gl-ticket[aria-pressed='true'] {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+
+  .gl-select-mark.is-selected,
+  .pieces-stage[data-state='done'] .pieces-stage__marker {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .pieces-stage:not(:last-child)::before { forced-color-adjust: none; background: GrayText; }
+  .pieces-stage[data-state='done']:not(:last-child)::before { background: CanvasText; }
+
+  .gl-picker-row[data-selected],
+  .pieces-people__option[aria-selected='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

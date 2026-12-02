@@ -1,7 +1,8 @@
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
-  darkMode: "media", // Enable dark mode based on system preference
+  // Dark mode follows the design system's `data-theme` (see index.css).
+  darkMode: ["selector", '[data-theme="dark"]'],
   // Gate `hover:` utilities behind @media (hover: hover) so they don't
   // stick on touch devices — otherwise the first tap on a card just
   // activates the hover state and the click is dropped.

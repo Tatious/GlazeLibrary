@@ -9,6 +9,9 @@ import { createContext } from "react";
 import type { User } from "firebase/auth";
 import type { Profile } from "../types/firestore";
 
+/** A signup failure; `field` names the form field it's about, when known. */
+export type SignupError = Error & { field?: "inviteCode" | "displayName" | "email" | "password" };
+
 export interface AuthContextType {
   user: User | null;
   profile: Profile | null;
@@ -19,7 +22,7 @@ export interface AuthContextType {
     password: string,
     displayName: string,
     inviteCode: string,
-  ) => Promise<{ error: Error | null }>;
+  ) => Promise<{ error: SignupError | null }>;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ error: Error | null }>;

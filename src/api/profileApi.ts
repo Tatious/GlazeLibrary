@@ -7,14 +7,14 @@
  */
 
 import type { Profile } from "../types/firestore";
+import { requestError } from "../lib/failure";
 import { authFetch } from "../lib/authFetch";
 
 export async function getProfile(userId: string): Promise<Profile | null> {
   const res = await fetch(`/api/profile/${encodeURIComponent(userId)}`);
   if (res.status === 404) return null;
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed: ${res.status}`);
+    throw requestError(res.status, await res.json().catch(() => ({})));
   }
   const data = (await res.json()) as { profile: Profile };
   return data.profile;

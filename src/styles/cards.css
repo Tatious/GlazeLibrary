@@ -1,0 +1,585 @@
+/* cards: app-specific layout and visuals on @tatious/ui tokens (var(--ds-*)). */
+
+/* ---------- Collection tickets (combination cards) ----------
+ * A `.ds-card` ticket whose photo is the hero: square, un-tinted, edge to
+ * edge inside the card's media well. The title link stretches over the whole
+ * ticket so the card is one target; the favourite button sits above it.
+ * Rows in the virtualized grid must share one height, so the title reserves
+ * its full clamp and the foot has a fixed height. */
+.gl-ticket {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  height: 100%;
+  padding: calc(var(--ds-space-3) + 1px);
+}
+
+button.gl-ticket { width: 100%; touch-action: manipulation; }
+
+/* The photo bleeds to the ticket's top edge (ds-card__media--bleed geometry,
+ * matched to the ticket's own padding), with one hairline under it. */
+.gl-ticket__media {
+  position: relative;
+  aspect-ratio: 1;
+  margin-bottom: var(--ds-space-1);
+}
+
+.gl-ticket .gl-ticket__media.ds-card__media--bleed {
+  margin: calc(-1 * (var(--ds-space-3) + 1px)) calc(-1 * (var(--ds-space-3) + 1px)) var(--ds-space-1);
+}
+
+.gl-ticket__media > img { object-fit: cover; }
+
+.gl-ticket__empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+}
+
+.gl-ticket__empty svg { width: 2rem; height: 2rem; }
+
+/* Official prints once, as the shared MediaLabel on the photo's top-left. */
+/* Layer key: each layer's glaze tile on the photo's bottom-left corner
+ * (LayerSwatches, styles in layers.css). */
+/* Title: the top glaze on up to two lines, then "over" the bottom glaze in
+ * regular weight, also up to two, so no glaze name is cut. The block always
+ * reserves all four lines, so the meta line sits at one height on every card
+ * and rows in the virtualized grid share a height. */
+.gl-ticket__title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-height: 4lh;
+  overflow-wrap: anywhere;
+}
+
+.gl-ticket__top {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gl-ticket__over {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--ds-weight-regular);
+}
+/* Layers flow as text here so the clamp counts real lines; "over" stays
+ * on the line of the name it leads. */
+.gl-ticket__over .gl-layers__layer { display: inline; }
+
+.gl-ticket__link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  outline: none;
+}
+
+/* The title link covers the ticket, so the whole card navigates. */
+.gl-ticket__link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.gl-ticket:has(.gl-ticket__link:focus-visible) {
+  outline: var(--ds-stroke) solid var(--ds-ink);
+  outline-offset: -7px;
+}
+
+.gl-ticket__meta {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-ticket__foot {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--ds-control-sm);
+}
+
+.gl-ticket__labels {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gl-ticket__labels > * { flex: none; }
+.gl-ticket__labels > :last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.gl-ticket__labels svg { width: 0.875rem; height: 0.875rem; flex: none; }
+
+.gl-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The favourite button sits above the stretched link; it presses on its own
+ * (the shared card lands only for its .ds-card__target). */
+.gl-ticket__fav { position: relative; z-index: 1; flex: none; }
+.gl-ticket__fav svg { width: 1.125rem; height: 1.125rem; }
+.gl-ticket__fav.is-active svg { fill: var(--ds-accent-fill); }
+
+/* Selection mark: a round check over the photo's corner. */
+.gl-select-mark {
+  position: absolute;
+  top: var(--ds-space-2);
+  right: var(--ds-space-2);
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  color: var(--ds-ink);
+  background: var(--ds-media-label-surface);
+  border: var(--ds-stroke) solid var(--ds-outline);
+  border-radius: var(--ds-radius-full);
+  pointer-events: none;
+}
+
+.gl-select-mark svg { width: 1.125rem; height: 1.125rem; }
+
+/* Chosen like a checkbox (radio-check C): the field tint inside the ink edge, an ink tick. */
+.gl-select-mark.is-selected {
+  color: var(--ds-ink);
+  background: var(--ds-field);
+}
+
+/* Virtualized and simple grids: equal columns, the cards gap. */
+.gl-card-row {
+  display: grid;
+  gap: var(--gl-card-gap, var(--ds-space-5));
+}
+
+.gl-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gl-card-gap, var(--ds-space-5));
+}
+
+/* Same tiers as useGridColumns: 2 on phones, 3 medium, 4 wide, 5 from 80em. */
+@media (min-width: 45em) { .gl-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 68.75em) { .gl-card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 80em) { .gl-card-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-height: 30em) { .gl-card-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+@media (max-width: 44.9375em) {
+  .gl-ticket { padding: calc(var(--ds-space-2) + 1px); }
+  .gl-ticket .gl-ticket__media.ds-card__media--bleed {
+    margin: calc(-1 * (var(--ds-space-2) + 1px)) calc(-1 * (var(--ds-space-2) + 1px)) var(--ds-space-1);
+  }
+  .gl-ticket__title {
+    font-size: var(--ds-type-ui);
+    line-height: var(--ds-type-ui-line);
+  }
+  .gl-ticket__media { --ds-media-label-inset: var(--ds-space-1); }
+  .gl-card-row,
+  .gl-card-grid { --gl-card-gap: var(--ds-space-3); }
+}
+
+/* The Filters button's count of filters away from the defaults. */
+.gl-filters-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.375rem;
+  height: 1.375rem;
+  padding-inline: 0.3rem;
+  color: var(--ds-paper);
+  background: var(--ds-ink);
+  border-radius: var(--ds-radius-full);
+  font-size: var(--ds-type-caption);
+  line-height: 1;
+  font-weight: var(--ds-weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-chevron { transition: rotate var(--ds-duration-slide) var(--ds-ease); }
+[aria-expanded='true'] > .gl-chevron { rotate: 180deg; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gl-chevron { transition: none; }
+}
+
+/* Tag chooser (Filters sheet, facet sidebar). */
+.gl-tag-groups { display: grid; gap: var(--ds-space-4); }
+
+.gl-tag-group h3 {
+  margin: 0 0 var(--ds-space-2);
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gl-tag-group__chips { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
+
+.gl-dialog-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  min-height: var(--ds-control-sm);
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+
+.gl-dialog-message {
+  margin: 0;
+  padding: var(--ds-space-4) 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  text-align: center;
+}
+
+/* A row's meta slot that turns into its save mark (RowSaveSlot): reserved at the mark's width so nothing shifts. */
+.gl-row-save-slot { display: inline-flex; justify-content: flex-end; min-width: 6.25rem; }
+
+/* A focus-lookup wrapper only: the dialog body keeps its own layout. */
+.gl-dialog-body { display: contents; }
+.gl-option-slot { display: grid; min-width: 0; }
+
+/* ---------- Card skeletons (media grids while loading) ----------
+ * The shared skeleton, sized to the catalog grid: 5 across a wide page, 2 on phones. */
+.gl-cards-skeleton { --ds-skeleton-card: 13rem; }
+
+@media (max-width: 44.9375em) {
+  .gl-cards-skeleton { --ds-skeleton-card: 9rem; --ds-skeleton-gap: var(--ds-space-3); }
+}
+
+/* Action rows that run at once (pick a target) share OptionRow's look. */
+.gl-option-action { min-height: var(--ds-control-xl); }
+.gl-option-action .ds-option-row__leading { color: var(--ds-ink); }
+.gl-option-action:disabled { color: var(--ds-ink-faint); border-color: transparent; outline: var(--ds-dash) dashed var(--ds-dash-color); outline-offset: calc(-1 * var(--ds-dash)); cursor: not-allowed; }
+
+/* ---------- Batch selection bar ---------- */
+.gl-batchbar__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3);
+  max-width: 76rem;
+  margin-inline: auto;
+  padding-inline: var(--ds-space-4);
+}
+
+.gl-batchbar__status {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  min-width: 0;
+  min-height: var(--ds-control-md);
+  font-size: var(--ds-type-body);
+  line-height: var(--ds-type-body-line);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-batchbar__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-3); }
+
+/* Wide screens keep the bar to one row of normal-sized buttons. */
+@media (min-width: 45em) {
+  .gl-batchbar .ds-button { width: auto; min-height: var(--ds-control-lg); }
+  .gl-batchbar__status .ds-button { display: none; }
+}
+
+@media (max-width: 44.9375em) {
+  .gl-batchbar__inner { padding-inline: 0; gap: var(--ds-space-2); }
+  .gl-batchbar__status { flex-basis: 100%; }
+  .gl-batchbar__status .ds-button { width: auto; min-height: var(--ds-control-sm); font-size: var(--ds-type-ui); }
+  .gl-batchbar__actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 1 1 100%; }
+  .gl-batchbar__actions > .gl-batchbar__cancel { display: none; }
+}
+
+/* ---------- Photo viewer (lightbox) ----------
+ * A DS dialog surface on a dark scrim, the photo at full size and un-tinted. */
+.gl-lightbox-layer {
+  padding: var(--ds-space-4);
+  background: var(--ds-scrim);
+}
+
+.gl-lightbox {
+  width: auto;
+  max-width: min(100%, 80rem);
+  max-height: calc(100dvh - 2 * var(--ds-space-4));
+  overflow: hidden;
+}
+
+.gl-lightbox__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  min-height: calc(var(--ds-control-md) + 2 * var(--ds-space-3));
+  padding: var(--ds-space-3) var(--ds-space-3) var(--ds-space-3) var(--ds-space-5);
+  border-bottom: var(--ds-stroke-hair) solid var(--ds-line);
+}
+
+.gl-lightbox__caption {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl-lightbox__stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  background: var(--ds-stage);
+  touch-action: pan-y;
+}
+
+.gl-lightbox__stage > img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100dvh - 2 * var(--ds-space-4) - var(--ds-control-md) - 2 * var(--ds-space-3) - 2 * var(--ds-stroke));
+  object-fit: contain;
+}
+
+.gl-lightbox__nav {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+}
+
+@media (hover: hover) {
+  .gl-lightbox__nav:hover:not(:disabled) { translate: -1px calc(-50% - 1px); }
+}
+.gl-lightbox__nav:active:not(:disabled) { translate: var(--ds-offset) calc(-50% + var(--ds-offset)); }
+.gl-lightbox__nav--prev { left: var(--ds-space-3); }
+.gl-lightbox__nav--next { right: var(--ds-space-3); }
+
+@media (max-width: 44.9375em), (max-height: 31.1875em) {
+  .gl-lightbox-layer.gl-lightbox-layer { padding: 0; align-items: stretch; justify-content: stretch; }
+  .gl-lightbox-layer .gl-lightbox {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .gl-lightbox-layer .gl-lightbox::before { content: none; }
+  .gl-lightbox__stage { flex: 1; }
+  .gl-lightbox__stage > img { max-height: calc(100dvh - var(--ds-control-md) - 2 * var(--ds-space-3) - var(--ds-stroke-hair) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+}
+
+/* ---------- Photo gallery, slot picker, profile photo ---------- */
+.gl-photo-stage {
+  position: relative;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-leaf-sm);
+  cursor: zoom-in;
+  touch-action: pan-y;
+}
+
+.gl-photo-stage > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.gl-photo-stage__nav {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+}
+
+@media (hover: hover) {
+  .gl-photo-stage__nav:hover:not(:disabled) { translate: -1px calc(-50% - 1px); }
+}
+.gl-photo-stage__nav:active:not(:disabled) { translate: var(--ds-offset) calc(-50% + var(--ds-offset)); }
+.gl-photo-stage__nav--prev { left: var(--ds-space-3); }
+.gl-photo-stage__nav--next { right: var(--ds-space-3); }
+.gl-photo-stage__expand { position: absolute; top: var(--ds-space-3); right: var(--ds-space-3); }
+
+/* A small label printed over media: count, cover. */
+.gl-photo-label {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
+  padding: 0 var(--ds-space-2);
+  color: var(--ds-on-media-label);
+  background: var(--ds-media-label-surface);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-full);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.gl-photo-label--bottom { bottom: var(--ds-space-3); left: 50%; translate: -50% 0; }
+.gl-photo-label--corner { top: var(--ds-space-2); left: var(--ds-space-2); }
+
+.gl-thumbs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--ds-space-2);
+}
+
+/* One thumbnail for every photo strip (glaze, combination, piece): a hairline
+ * edge, radius sm; chosen is the ink edge plus a 2 px inset (3 px of ink, which
+ * still reads on dark glaze photos). */
+.gl-thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+  cursor: pointer;
+  transition: box-shadow var(--ds-duration-press) var(--ds-ease), border-color var(--ds-duration-press) ease;
+}
+
+.gl-thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+@media (hover: hover) {
+  .gl-thumb:hover { border-color: var(--ds-outline); }
+}
+.gl-thumb:focus-visible { outline: var(--ds-stroke) solid var(--ds-focus); outline-offset: 2px; }
+
+.gl-thumb[aria-current='true'],
+.gl-thumb[aria-pressed='true'] {
+  border-color: var(--ds-outline);
+  box-shadow: inset 0 0 0 2px var(--ds-outline);
+}
+
+.gl-photo-caption {
+  margin: 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+
+.gl-photo-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--ds-space-2);
+  aspect-ratio: 1;
+  color: var(--ds-ink-muted);
+  background: var(--ds-stage);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-leaf-sm);
+}
+
+.gl-photo-empty svg { width: 3rem; height: 3rem; }
+
+.gl-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-2);
+}
+
+@media (min-width: 40em) { .gl-slots { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.gl-slot { cursor: default; user-select: none; -webkit-user-select: none; }
+.gl-slot--draggable { cursor: grab; }
+.gl-slot--draggable:active { cursor: grabbing; }
+.gl-slot.is-dragging { opacity: 0.5; outline: var(--ds-stroke) dashed var(--ds-outline); outline-offset: -2px; }
+.gl-slot.is-over { outline: var(--ds-stroke) dashed var(--ds-outline); outline-offset: 2px; }
+.gl-slot__remove { position: absolute; top: var(--ds-space-1); right: var(--ds-space-1); }
+/* Every photo after the cover offers "Make cover" on its lower-left corner. */
+.gl-slot__cover { position: absolute; left: var(--ds-space-1); bottom: var(--ds-space-1); }
+
+/* Drop target / add tile: a dashed outline on the field tint. */
+.gl-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-1);
+  aspect-ratio: 1;
+  padding: var(--ds-space-3);
+  color: var(--ds-ink-muted);
+  background: var(--ds-field);
+  border: var(--ds-stroke) dashed var(--ds-line-strong);
+  border-radius: var(--ds-radius-md);
+  font: inherit;
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  font-weight: var(--ds-weight-semibold);
+  cursor: pointer;
+  transition: border-color var(--ds-duration-press) ease, color var(--ds-duration-press) ease;
+}
+
+.gl-dropzone svg { width: 2rem; height: 2rem; }
+@media (hover: hover) {
+  .gl-dropzone:hover { color: var(--ds-ink); border-color: var(--ds-outline); }
+}
+.gl-dropzone:focus-visible { outline: var(--ds-stroke) solid var(--ds-focus); outline-offset: 2px; }
+
+.gl-slots__subhead {
+  margin: var(--ds-space-4) 0 var(--ds-space-2);
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.gl-thumb .gl-select-mark { top: var(--ds-space-1); right: var(--ds-space-1); width: 1.75rem; height: 1.75rem; }
+
+.gl-photo-actions { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
+.gl-photo-actions svg { width: 1rem; height: 1rem; }
+
+.gl-field-error {
+  margin: var(--ds-space-2) 0 0;
+  color: var(--ds-danger);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+  font-weight: var(--ds-weight-semibold);
+}
+
+/* Card placeholders (no photo yet) sit centred in the media frame. */
+:is(.gl-ticket__media, .glaze-card__media, .pieces-card__media) > .ds-media-frame__media { display: grid; place-items: center; }
+
+/* A page whose skeleton was on screen: the content under the header settles in (useLoadingGate). */
+.gl-page-arrive > :not(.ds-page-header) { animation: ds-settle var(--ds-duration-slide) var(--ds-ease) both; }
+
+/* Picking for a piece or collection: an item already in it reads "In <name>"
+ * in the foot (the same meta slot as "N combos") and can't be picked again. */
+.gl-in-target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  color: var(--ds-ink);
+  font-weight: var(--ds-weight-semibold);
+}
+
+.gl-in-target svg { width: 0.875rem; height: 0.875rem; flex: none; }
+
+:is(.glaze-card, .gl-ticket).is-in { cursor: default; }
+.glaze-card__foot > .gl-in-target,
+.gl-ticket__foot > .gl-in-target { white-space: normal; overflow: visible; overflow-wrap: anywhere; }

@@ -8,10 +8,15 @@
  */
 
 import { Router } from "express";
+import fs from "fs";
 import { randomUUID } from "crypto";
 import { deleteImage, isPhotoOwnedByUser } from "../storage.js";
 import { upload, assembleImages } from "../lib/images.js";
-import { makeCombinationId } from "../lib/combinationId.js";
+import {
+  comboIdForGlazes,
+  keepHiddenUploadLayers,
+  layersFromUploadBody,
+} from "../lib/comboLayers.js";
 import { Pieces, ResourceMembers, Uploads } from "../lib/repositories.js";
 import { verifyUser } from "../middleware/auth.js";
 import { loadAndAuthorize } from "../middleware/loadAndAuthorize.js";
@@ -27,6 +32,13 @@ const router = Router();
 function ensureBody(req, _res, next) {
   if (req.body == null) req.body = {};
   next();
+}
+
+// A rejected multipart request leaves multer's local temp files behind.
+function discardTempFiles(files = []) {
+  for (const file of files) {
+    if (file.path) fs.rm(file.path, { force: true }, () => {});
+  }
 }
 
 async function deleteOwnedPhotos(urls, userId) {
@@ -56,17 +68,15 @@ router.post(
       return res.status(400).json({ error: "No files uploaded" });
     }
 
+    // `layers` (application order, base first), or the legacy top/bottom pair.
+    const { layers, error: layersError } = layersFromUploadBody(req.body);
+    if (layersError || !layers) {
+      discardTempFiles(req.files);
+      return res.status(400).json({ error: layersError || "Choose the top glaze to share." });
+    }
+
     const userId = req.uid;
-    const {
-      topGlazeId,
-      bottomGlazeId,
-      topCoats,
-      bottomCoats,
-      cone,
-      clayBody,
-      notes,
-      tags,
-    } = req.body;
+    const { cone, clayBody, notes, tags } = req.body;
     const parsedTags = parseJsonOrDefault(tags, []);
 
     const imageUrls = await assembleImages({
@@ -77,18 +87,14 @@ router.post(
       destOwner: "upload",
     });
 
-    const combinationId = makeCombinationId(topGlazeId, bottomGlazeId);
-    const isSingleGlaze = !!(topGlazeId && !bottomGlazeId);
+    const combinationId = comboIdForGlazes(layers.map((layer) => layer.glazeId));
+    const isSingleGlaze = layers.length === 1;
 
     const entry = Uploads.insert({
       id: randomUUID(),
       combinationId,
       userId,
-      isSingleGlaze,
-      topGlazeId: topGlazeId || null,
-      bottomGlazeId: bottomGlazeId || null,
-      topCoats: parseInt(topCoats) || 2,
-      bottomCoats: parseInt(bottomCoats) || 2,
+      layers,
       cone: cone || null,
       clayBody: clayBody || null,
       notes: notes || null,
@@ -198,16 +204,19 @@ router.put(
       const { id } = req.params;
       const existing = req.resource;
 
-      const {
-        topGlazeId,
-        bottomGlazeId,
-        topCoats,
-        bottomCoats,
-        cone,
-        clayBody,
-        notes,
-        tags,
-      } = req.body;
+      // An edit may leave the glazes alone (no `layers` and no top/bottom);
+      // legacy clients may send only the coats.
+      const parsedLayers = layersFromUploadBody(req.body);
+      const layersError = parsedLayers.error;
+      // An older result shared without glazes stays editable without naming them.
+      const sentLayers = layersError
+        ? null
+        : keepHiddenUploadLayers(existing.layers, parsedLayers.layers, req.body);
+      if (layersError && existing.layers.length > 0) {
+        discardTempFiles(req.files);
+        return res.status(400).json({ error: layersError });
+      }
+      const { topCoats, bottomCoats, cone, clayBody, notes, tags } = req.body;
       const parsedTags = parseJsonOrDefault(tags, existing.tags || []);
       const slotOrder = parseJsonOrDefault(req.body.slotOrder, null);
 
@@ -229,25 +238,29 @@ router.put(
           isPhotoOwnedByUser(url, "upload", existing.userId),
       );
 
-      const nextTop = topGlazeId !== undefined ? topGlazeId : existing.topGlazeId;
-      const nextBottom = bottomGlazeId !== undefined ? bottomGlazeId : existing.bottomGlazeId;
+      let nextLayers = sentLayers ?? existing.layers;
+      if (!sentLayers && (topCoats !== undefined || bottomCoats !== undefined)) {
+        // Legacy coats-only edit of a 1–2 layer result.
+        nextLayers = existing.layers.map((layer, index, all) => {
+          const isTop = index === all.length - 1;
+          const value = isTop ? topCoats : index === 0 ? bottomCoats : undefined;
+          const coats = value !== undefined ? parseInt(value) : NaN;
+          return Number.isInteger(coats) && coats > 0 ? { ...layer, coats } : layer;
+        });
+      }
+      const glazesChanged = !!sentLayers;
 
       const updated = Uploads.update(id, {
-        topGlazeId: nextTop,
-        bottomGlazeId: nextBottom,
-        topCoats: topCoats !== undefined ? parseInt(topCoats) : existing.topCoats,
-        bottomCoats:
-          bottomCoats !== undefined ? parseInt(bottomCoats) : existing.bottomCoats,
+        layers: nextLayers,
         cone: cone !== undefined ? cone.trim() || null : existing.cone,
         clayBody:
           clayBody !== undefined ? clayBody.trim() || null : existing.clayBody,
         notes: notes !== undefined ? notes.trim() || null : existing.notes,
         tags: parsedTags,
         imageUrls,
-        combinationId:
-          topGlazeId !== undefined || bottomGlazeId !== undefined
-            ? makeCombinationId(nextTop, nextBottom)
-            : existing.combinationId,
+        combinationId: glazesChanged
+          ? comboIdForGlazes(nextLayers.map((layer) => layer.glazeId))
+          : existing.combinationId,
       });
 
       if (updated.combinationId !== existing.combinationId) {

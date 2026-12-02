@@ -1,0 +1,156 @@
+/* account: app-specific layout and visuals on @tatious/ui tokens (var(--ds-*)). */
+
+/* ---------- Shared stacks and rows ---------- */
+.account-stack { display: grid; gap: var(--ds-space-4); min-width: 0; }
+.account-stack > p { margin: 0; }
+
+.account-sections { display: grid; gap: var(--ds-space-6); }
+
+.account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2); }
+.account-actions--end { justify-content: flex-end; }
+
+.account-muted { margin: 0; color: var(--ds-ink-muted); }
+.account-break { overflow-wrap: anywhere; }
+
+/* Sign in / sign up: secondary links under the panel. */
+.account-panel-foot { display: flex; justify-content: center; }
+
+/* "Forgot password?" right-aligned under the password field. */
+.account-stack > .account-form-aside { margin: calc(-1 * var(--ds-space-2)) 0 0; text-align: right; font-size: var(--ds-type-ui); line-height: var(--ds-type-ui-line); }
+
+.account-aside {
+  margin: 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+  text-align: center;
+}
+
+/* ---------- Password field: the show/hide toggle sits centred in the box ---------- */
+/* The label sits in the field's notch (out of the grid), so the control and the toggle share one row. */
+.account-password .ds-field__control { grid-column: 1; grid-row: 1; }
+.account-password .ds-field__unit {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  margin-right: calc(-1 * var(--ds-space-2));
+  padding: 0;
+}
+
+/* ---------- Settings ---------- */
+.account-photo { display: flex; align-items: center; gap: var(--ds-space-5); flex-wrap: wrap; }
+.account-photo__body { display: grid; gap: var(--ds-space-2); min-width: 0; flex: 1 1 14rem; }
+.account-photo__body > .account-actions { margin-top: var(--ds-space-1); }
+
+.account-divided {
+  padding-top: var(--ds-space-5);
+  border-top: var(--ds-stroke-hair) solid var(--ds-line);
+}
+
+.account-rows { display: grid; }
+
+.account-row { display: grid; gap: var(--ds-space-4); padding-block: var(--ds-space-4); }
+.account-row:first-child { padding-top: 0; }
+.account-row:last-child { padding-bottom: 0; }
+.account-row + .account-row { border-top: var(--ds-stroke-hair) solid var(--ds-line); }
+
+.account-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3) var(--ds-space-4);
+}
+
+.account-row__head > p { flex: 1 1 18rem; }
+
+.account-row__text { display: grid; gap: var(--ds-space-1); min-width: 0; flex: 1 1 14rem; }
+.account-row__text > strong { font-size: var(--ds-type-ui); line-height: var(--ds-type-ui-line); }
+
+.account-row__value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2) var(--ds-space-3);
+  color: var(--ds-ink-muted);
+}
+
+/* ---------- Public profile ---------- */
+.account-profile-head { display: flex; align-items: center; gap: var(--ds-space-5); }
+.account-profile-head > .ds-page-header { flex: 1; min-width: 0; margin-bottom: 0; }
+
+@media (max-width: 44.9375em) {
+  .account-profile-head { align-items: flex-start; gap: var(--ds-space-4); }
+}
+
+/* Two photos across on phones; photos stay the hero. */
+.account-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  gap: var(--ds-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 45em) {
+  .account-cards { grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+  .account-cards--wide { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+}
+
+.account-card { gap: var(--ds-space-2); padding: calc(var(--ds-space-2) + 1px); }
+.account-card > :not(.ds-card__media) { margin-inline: var(--ds-space-1); }
+.account-card > :last-child:not(.ds-card__media) { margin-bottom: var(--ds-space-1); }
+.account-card > .ds-status,
+.account-card > .ds-tag { justify-self: start; }
+
+.account-card__media { aspect-ratio: 1; margin-bottom: var(--ds-space-1); }
+.account-card__media > img { object-fit: cover; }
+
+.account-card__empty {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: var(--ds-ink-faint);
+}
+
+.account-card__empty svg { width: 2rem; height: 2rem; }
+
+.account-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--ds-type-ui);
+  line-height: var(--ds-type-ui-line);
+}
+
+.account-mosaic {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  aspect-ratio: 1;
+  margin-bottom: var(--ds-space-1);
+  background: var(--ds-line);
+}
+
+.account-mosaic__cell { display: block; min-width: 0; overflow: hidden; background: var(--ds-stage); }
+.account-mosaic__cell > img { width: 100%; height: 100%; display: block; object-fit: cover; }
+
+/* ---------- Admin ---------- */
+.account-code {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+
+/* Join from an invite link: the code is a fact, with a quiet way to change it. */
+.invite-fact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  row-gap: 2px;
+}
+.invite-fact__k { color: var(--ds-ink-muted); font-size: var(--ds-type-caption); line-height: var(--ds-type-caption-line); font-weight: var(--ds-weight-semibold); }
+.invite-fact__v { font-weight: var(--ds-weight-bold); overflow-wrap: anywhere; }
+.invite-fact__a { grid-column: 2; grid-row: 1 / 3; align-self: center; }

@@ -1,19 +1,143 @@
 /**
- * Settings Page
- * User profile settings only
+ * Account (/settings): the profile photo and name, how you sign in,
+ * appearance, the design switch (new or classic), and deleting the account. The menu row is "Account settings".
  */
 
-import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useState, useEffect, useRef } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import {
+  BUTTON_TIMING,
+  AppearanceSettings,
+  Avatar,
+  Button,
+  ConfirmDialog,
+  FieldRow,
+  Notice,
+  PageHeader,
+  Panel,
+  Status,
+  TextField,
+  useToast,
+  useLoadingGate,
+} from "@tatious/ui";
+import { AddPhotoIcon, RemoveIcon } from "@tatious/icons";
 import { useAuth } from "../hooks/useAuth";
-import { Alert } from "../components/Alert";
 import { PageLayout } from "../components/PageLayout";
-import { Input } from "../components/Input";
-import { PasswordInput } from "../components/PasswordInput";
-import { ChevronRight } from "../components/Icons";
-import { ProfilePhotoUpload } from "../components/ProfilePhotoUpload";
-import { UserAvatar } from "../components/UserAvatar";
+import { DesignSwitch } from "../components/DesignSwitch";
 import { saveProfilePhoto } from "../api/profileApi";
+import { prepareProfilePhoto } from "../lib/profilePhoto";
+import { PasswordField } from "./LoginPage";
+import { PageSkeleton } from "../components/PageSkeleton";
+import { describeFailure } from "../lib/failure";
+import { loginHref } from "../lib/loginRedirect";
+
+type Message = { type: "success" | "error"; text: string };
+
+function MessageNotice({ message, titles }: { message: Message | null; titles: Record<Message["type"], string> }) {
+  if (!message) return null;
+  return (
+    <Notice tone={message.type === "success" ? "success" : "danger"} title={titles[message.type]}>
+      {message.text}
+    </Notice>
+  );
+}
+
+/** Avatar with add/change/remove; the file input keeps its accessible name for e2e. */
+function ProfilePhotoControl({
+  hasPhoto,
+  userName,
+  photoDataUrl,
+  onSave,
+}: {
+  hasPhoto: boolean;
+  userName: string;
+  photoDataUrl?: string | null;
+  onSave: (photoDataUrl: string | null) => Promise<void>;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Which press is running: only its own button shows the wait.
+  const [running, setRunning] = useState<"upload" | "remove" | null>(null);
+  const isBusy = running !== null;
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (next: string | null) => {
+    setRunning("remove");
+    setError(null);
+    try {
+      await onSave(next);
+    } catch (saveError) {
+      setError(describeFailure(saveError));
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  return (
+    <div className="account-stack">
+      <div className="account-photo">
+        <Avatar name={userName} src={photoDataUrl ?? undefined} size="lg" tone="self" />
+        <div className="account-photo__body">
+          <strong className="ds-text-ui">Profile photo</strong>
+          <span className="ds-text-caption">JPEG, PNG or WebP. Shown on your profile and pieces.</span>
+          <input
+            ref={inputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            aria-label={`Choose profile photo for ${userName}`}
+            className="ds-visually-hidden"
+            disabled={isBusy}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              setRunning("upload");
+              setError(null);
+              prepareProfilePhoto(file)
+                .then(onSave)
+                .catch((photoError: unknown) => {
+                  setError(
+                    photoError instanceof Error
+                      ? photoError.message
+                      : "Photo could not be prepared.",
+                  );
+                })
+                .finally(() => setRunning(null));
+            }}
+          />
+          <div className="account-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={isBusy}
+              loading={running === "upload"}
+              loadingLabel={<><AddPhotoIcon aria-hidden="true" />Uploading…</>}
+              onClick={() => inputRef.current?.click()}
+            >
+              <AddPhotoIcon aria-hidden="true" />
+              {hasPhoto ? "Change photo" : "Add photo"}
+            </Button>
+            {hasPhoto && (
+              <Button
+                type="button"
+                variant="danger-quiet"
+                size="sm"
+                disabled={isBusy}
+                loading={running === "remove"}
+                loadingLabel={<><RemoveIcon aria-hidden="true" />Removing…</>}
+                onClick={() => void save(null)}
+              >
+                <RemoveIcon aria-hidden="true" />
+                Remove
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+      {error && <Notice tone="danger" title="Photo not saved">{error}</Notice>}
+    </div>
+  );
+}
 
 export function SettingsPage() {
   const {
@@ -28,13 +152,18 @@ export function SettingsPage() {
     refreshProfile,
   } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const toast = useToast();
 
   const [displayName, setDisplayName] = useState("");
   const [isSaving, setIsSaving] = useState(false);
-  const [message, setMessage] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [profileSaved, setProfileSaved] = useState(false);
+  useEffect(() => {
+    if (!profileSaved) return undefined;
+    const timer = window.setTimeout(() => setProfileSaved(false), BUTTON_TIMING.doneHold);
+    return () => window.clearTimeout(timer);
+  }, [profileSaved]);
+  const [message, setMessage] = useState<Message | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -43,26 +172,17 @@ export function SettingsPage() {
   const [newEmail, setNewEmail] = useState("");
   const [emailPassword, setEmailPassword] = useState("");
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
-  const [emailMessage, setEmailMessage] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [emailMessage, setEmailMessage] = useState<Message | null>(null);
 
   const [isEditingPassword, setIsEditingPassword] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
-  const [passwordMessage, setPasswordMessage] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [passwordMessage, setPasswordMessage] = useState<Message | null>(null);
 
   const [isSendingVerification, setIsSendingVerification] = useState(false);
-  const [verificationMessage, setVerificationMessage] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [verificationMessage, setVerificationMessage] = useState<Message | null>(null);
 
   // Refresh the cached emailVerified flag once on mount — the value on
   // `auth.currentUser` is whatever it was at sign-in time.
@@ -75,9 +195,9 @@ export function SettingsPage() {
   // Redirect if not logged in
   useEffect(() => {
     if (!authLoading && !user) {
-      navigate("/login", { replace: true });
+      navigate(loginHref(location.pathname + location.search), { replace: true });
     }
-  }, [authLoading, user, navigate]);
+  }, [authLoading, user, navigate, location.pathname, location.search]);
 
   // Initialize form with current profile
   useEffect(() => {
@@ -96,7 +216,8 @@ export function SettingsPage() {
     if (error) {
       setMessage({ type: "error", text: error.message });
     } else {
-      setMessage({ type: "success", text: "Profile updated!" });
+      // The button stays in view: its ✓ "Saved" confirms it (no toast as well).
+      setProfileSaved(true);
     }
 
     setIsSaving(false);
@@ -148,9 +269,7 @@ export function SettingsPage() {
       type: "success",
       text: `Verification link sent to ${trimmed}. Your sign-in email stays ${user?.email} until you click the link in that inbox.`,
     });
-    setIsEditingEmail(false);
-    setNewEmail("");
-    setEmailPassword("");
+    resetEmailForm();
   };
 
   const resetPasswordForm = () => {
@@ -192,7 +311,7 @@ export function SettingsPage() {
       return;
     }
 
-    setPasswordMessage({ type: "success", text: "Password updated." });
+    toast({ message: "Password updated" });
     resetPasswordForm();
   };
 
@@ -211,13 +330,11 @@ export function SettingsPage() {
     }
   };
 
-  if (authLoading) {
+  // The page's skeleton keeps the loading rule (never under 300 ms, then at least 500 ms); the content then settles in.
+  const pageGate = useLoadingGate(authLoading);
+  if (pageGate.holding || authLoading) {
     return (
-      <PageLayout maxWidth="md" padY="12">
-        <div className="text-center text-clay-600 dark:text-clay-400">
-          Loading...
-        </div>
-      </PageLayout>
+      <PageSkeleton maxWidth="2xl" title="Account" label="Loading account" variant="lines" />
     );
   }
 
@@ -225,349 +342,273 @@ export function SettingsPage() {
     return null;
   }
 
+  const userName = displayName || user.email || "User";
+
   return (
-    <PageLayout maxWidth="2xl" padY="12">
-      {/* Page-flush title — matches every other detail page. Sections below
-          are separated by dividers instead of being wrapped in a card,
-          which keeps the page consistent with Glaze / Combination / Piece
-          detail layouts. */}
-      <h1 className="text-2xl font-bold text-clay-800 dark:text-clay-200 mb-6">
-        Profile Settings
-      </h1>
+    <PageLayout maxWidth="2xl" className={pageGate.settle ? "gl-page-arrive" : undefined}>
+      <PageHeader
+        title="Account"
+        actions={
+          <Link
+            to={`/user/${user.uid}`}
+            className="ds-button ds-button--secondary ds-button--md"
+          >
+            View your profile
+          </Link>
+        }
+      />
 
-      {message && (
-        <Alert
-          variant={message.type === "success" ? "success" : "error"}
-          className="mb-4"
+      {!user.emailVerified && (
+        <Notice
+          tone="warning"
+          title="Your email isn’t verified yet."
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleResendVerification}
+              loading={isSendingVerification}
+              loadingLabel="Sending…"
+            >
+              Resend verification email
+            </Button>
+          }
         >
-          {message.text}
-        </Alert>
+          We sent a verification link to {user.email} when you signed up.
+          If you didn’t get it, resend it.
+        </Notice>
       )}
+      <MessageNotice message={verificationMessage} titles={{ success: "Link sent", error: "Link not sent" }} />
 
-        {user && !user.emailVerified && (
-          <div className="mb-4 p-3 rounded-lg bg-butter-100 dark:bg-butter-900/30 border border-butter-300 dark:border-butter-700/50">
-            <p className="text-sm text-clay-800 dark:text-clay-200 font-medium">
-              Your email isn’t verified yet.
-            </p>
-            <p className="mt-1 text-xs text-clay-600 dark:text-clay-400">
-              We sent a verification link to {user.email} when you signed up.
-              If you didn’t get it, resend below.
-            </p>
-            <div className="mt-2 flex items-center gap-3">
-              <button
-                type="button"
-                onClick={handleResendVerification}
-                disabled={isSendingVerification}
-                className="text-xs font-medium text-terracotta-700 dark:text-terracotta-300 hover:underline disabled:opacity-50"
-              >
-                {isSendingVerification ? "Sending…" : "Resend verification email"}
-              </button>
-            </div>
-            {verificationMessage && (
-              <Alert
-                variant={verificationMessage.type === "success" ? "success" : "error"}
-                className="mt-2"
-              >
-                {verificationMessage.text}
-              </Alert>
-            )}
-          </div>
-        )}
-
-        <div className="mb-6 flex items-center gap-4 pb-6 border-b border-clay-200 dark:border-earth-600">
-          <UserAvatar
-            name={displayName || user.email || "User"}
-            photoDataUrl={profile?.photo_data_url}
-            className="w-16 h-16 text-xl"
-          />
-          <ProfilePhotoUpload
+      <Panel title="Profile" shape="feature">
+        <div className="account-stack">
+          <ProfilePhotoControl
             hasPhoto={!!profile?.photo_data_url}
-            userName={displayName || user.email || "User"}
+            userName={userName}
+            photoDataUrl={profile?.photo_data_url}
             onSave={handlePhotoSave}
           />
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor="email"
-              className="block text-sm font-medium text-clay-700 dark:text-clay-300 mb-1"
+          <form onSubmit={handleSubmit} className="account-stack account-divided">
+            <FieldRow
+              stack="compact"
+              action={
+                <Button
+                  type="submit"
+                  loading={isSaving}
+                  loadingLabel="Saving…"
+                  done={profileSaved}
+                  doneLabel="Saved"
+                  disabled={!profileSaved && displayName.trim() === profile?.display_name}
+                >
+                  Save changes
+                </Button>
+              }
             >
-              Email
-            </label>
-            <div className="relative">
-              <input
-                id="email"
-                type="email"
-                value={user.email || ""}
-                disabled
-                className={`w-full px-4 py-2 ${user.emailVerified ? "pr-20" : ""} rounded-lg border-2 border-clay-200 dark:border-earth-600 bg-clay-50 dark:bg-earth-700 text-clay-500 dark:text-clay-400 cursor-not-allowed`}
+              <TextField
+                id="displayName"
+                label="Display name"
+                autoComplete="nickname"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                required
+                hint="Shown on your results, pieces and profile."
               />
-              {user.emailVerified && (
-                <span className="absolute right-2 top-1/2 -translate-y-1/2 shrink-0 px-2 py-0.5 text-[10px] font-medium rounded bg-moss-100 dark:bg-moss-900/30 text-moss-700 dark:text-moss-300">
-                  Verified
+            </FieldRow>
+            <MessageNotice message={message} titles={{ success: "Profile saved", error: "Profile not saved" }} />
+          </form>
+        </div>
+      </Panel>
+
+      <Panel title="Sign-in">
+        <div className="account-rows">
+          <div className="account-row">
+            <div className="account-row__head">
+              <div className="account-row__text">
+                <strong>Email</strong>
+                <span className="account-row__value">
+                  <span className="account-break">{user.email}</span>
+                  {user.emailVerified ? (
+                    <Status tone="ok">Verified</Status>
+                  ) : (
+                    <Status tone="warn">Not verified</Status>
+                  )}
                 </span>
+              </div>
+              {!isEditingEmail && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setIsEditingEmail(true);
+                    setEmailMessage(null);
+                  }}
+                >
+                  Change email
+                </Button>
               )}
             </div>
-            {emailMessage && (
-              <Alert
-                variant={emailMessage.type === "success" ? "success" : "error"}
-                className="mt-2"
-              >
-                {emailMessage.text}
-              </Alert>
-            )}
-            {isEditingEmail ? (
-              <div className="mt-3 space-y-3 rounded-lg border border-clay-200 dark:border-earth-600 p-3">
-                <div>
-                  <label
-                    htmlFor="newEmail"
-                    className="block text-xs font-medium text-clay-700 dark:text-clay-300 mb-1"
-                  >
-                    New email
-                  </label>
-                  <Input
-                    id="newEmail"
-                    type="email"
-                    autoComplete="email"
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    required
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="emailPassword"
-                    className="block text-xs font-medium text-clay-700 dark:text-clay-300 mb-1"
-                  >
-                    Current password
-                  </label>
-                  <PasswordInput
-                    id="emailPassword"
-                    autoComplete="current-password"
-                    value={emailPassword}
-                    onChange={(e) => setEmailPassword(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
+            <MessageNotice message={emailMessage} titles={{ success: "Check your inbox", error: "Email not changed" }} />
+            {isEditingEmail && (
+              <form onSubmit={handleEmailSubmit} className="ds-inset account-stack">
+                <TextField
+                  id="newEmail"
+                  label="New email"
+                  type="email"
+                  autoComplete="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  required
+                  autoFocus
+                />
+                <PasswordField
+                  id="emailPassword"
+                  label="Current password"
+                  autoComplete="current-password"
+                  value={emailPassword}
+                  onChange={(e) => setEmailPassword(e.target.value)}
+                  required
+                  hint="We’ll email a confirmation link to the new address. Your current email keeps working until you click that link."
+                />
+                <div className="account-actions account-actions--end">
+                  <Button
                     type="button"
-                    onClick={handleEmailSubmit}
-                    disabled={isUpdatingEmail || !newEmail.trim() || !emailPassword}
-                    className="px-3 py-1.5 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 active:bg-terracotta-800 text-white text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isUpdatingEmail ? "Sending…" : "Send verification link"}
-                  </button>
-                  <button
-                    type="button"
+                    variant="secondary"
                     onClick={() => {
                       resetEmailForm();
                       setEmailMessage(null);
                     }}
-                    className="px-3 py-1.5 rounded-lg border border-clay-300 dark:border-earth-600 text-clay-700 dark:text-clay-300 text-sm font-medium hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
                   >
                     Cancel
-                  </button>
+                  </Button>
+                  <Button
+                    type="submit"
+                    loading={isUpdatingEmail}
+                    loadingLabel="Sending…"
+                    disabled={!newEmail.trim() || !emailPassword}
+                  >
+                    Send verification link
+                  </Button>
                 </div>
-                <p className="text-xs text-clay-500 dark:text-clay-500">
-                  We’ll email a confirmation link to the new address. Your
-                  current email keeps working until you click that link.
-                </p>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEditingEmail(true);
-                  setEmailMessage(null);
-                }}
-                className="mt-2 text-xs font-medium text-terracotta-600 dark:text-terracotta-400 hover:underline"
-              >
-                Change email
-              </button>
+              </form>
             )}
           </div>
 
-          <div>
-            <label
-              htmlFor="displayName"
-              className="block text-sm font-medium text-clay-700 dark:text-clay-300 mb-1"
-            >
-              Display Name
-            </label>
-            <Input
-              id="displayName"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              required
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={isSaving || displayName.trim() === profile?.display_name}
-            className="w-full py-2.5 px-4 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 active:bg-terracotta-800 text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isSaving ? "Saving..." : "Save Changes"}
-          </button>
-        </form>
-
-        {/* Change password */}
-        <div className="mt-6 pt-6 border-t border-clay-200 dark:border-earth-600">
-          <h2 className="text-base font-semibold text-clay-800 dark:text-clay-200 mb-2">
-            Password
-          </h2>
-          {passwordMessage && (
-            <Alert
-              variant={passwordMessage.type === "success" ? "success" : "error"}
-              className="mb-3"
-            >
-              {passwordMessage.text}
-            </Alert>
-          )}
-          {isEditingPassword ? (
-            <form onSubmit={handlePasswordSubmit} className="space-y-3 rounded-lg border border-clay-200 dark:border-earth-600 p-3">
-              <div>
-                <label
-                  htmlFor="currentPassword"
-                  className="block text-xs font-medium text-clay-700 dark:text-clay-300 mb-1"
+          <div className="account-row">
+            <div className="account-row__head">
+              <div className="account-row__text">
+                <strong>Password</strong>
+                <span className="account-row__value">Used with your email to sign in.</span>
+              </div>
+              {!isEditingPassword && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setIsEditingPassword(true);
+                    setPasswordMessage(null);
+                  }}
                 >
-                  Current password
-                </label>
-                <PasswordInput
+                  Change password
+                </Button>
+              )}
+            </div>
+            <MessageNotice message={passwordMessage} titles={{ success: "Password changed", error: "Password not changed" }} />
+            {isEditingPassword && (
+              <form onSubmit={handlePasswordSubmit} className="ds-inset account-stack">
+                <PasswordField
                   id="currentPassword"
+                  label="Current password"
                   autoComplete="current-password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   required
+                  autoFocus
                 />
-              </div>
-              <div>
-                <label
-                  htmlFor="newPassword"
-                  className="block text-xs font-medium text-clay-700 dark:text-clay-300 mb-1"
-                >
-                  New password
-                </label>
-                <PasswordInput
+                <PasswordField
                   id="newPassword"
+                  label="New password"
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   required
                   minLength={6}
+                  hint="At least 6 characters."
                 />
-              </div>
-              <div>
-                <label
-                  htmlFor="confirmNewPassword"
-                  className="block text-xs font-medium text-clay-700 dark:text-clay-300 mb-1"
-                >
-                  Confirm new password
-                </label>
-                <PasswordInput
+                <PasswordField
                   id="confirmNewPassword"
+                  label="Confirm new password"
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   required
                 />
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={
-                    isUpdatingPassword ||
-                    !currentPassword ||
-                    !newPassword ||
-                    !confirmPassword
-                  }
-                  className="px-3 py-1.5 rounded-lg bg-terracotta-600 hover:bg-terracotta-700 active:bg-terracotta-800 text-white text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isUpdatingPassword ? "Updating…" : "Update password"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetPasswordForm();
-                    setPasswordMessage(null);
-                  }}
-                  className="px-3 py-1.5 rounded-lg border border-clay-300 dark:border-earth-600 text-clay-700 dark:text-clay-300 text-sm font-medium hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setIsEditingPassword(true);
-                setPasswordMessage(null);
-              }}
-              className="text-xs font-medium text-terracotta-600 dark:text-terracotta-400 hover:underline"
-            >
-              Change password
-            </button>
-          )}
+                <div className="account-actions account-actions--end">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      resetPasswordForm();
+                      setPasswordMessage(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    loading={isUpdatingPassword}
+                    loadingLabel="Updating…"
+                    disabled={!currentPassword || !newPassword || !confirmPassword}
+                  >
+                    Update password
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
+      </Panel>
 
-        {/* Link to profile */}
-        <div className="mt-6 pt-6 border-t border-clay-200 dark:border-earth-600">
-          <Link
-            to={`/user/${user.uid}`}
-            className="flex items-center justify-between p-4 rounded-xl border border-clay-200 dark:border-earth-600 hover:border-terracotta-300 dark:hover:border-terracotta-600 transition-colors group"
-          >
-            <div>
-              <p className="font-medium text-clay-800 dark:text-clay-200 group-hover:text-terracotta-600 dark:group-hover:text-terracotta-400">
-                View Your Profile
-              </p>
-              <p className="text-sm text-clay-500 dark:text-clay-400">
-                See your saved projects and uploads
-              </p>
-            </div>
-            <ChevronRight className="w-5 h-5 text-clay-400 group-hover:text-terracotta-500" />
-          </Link>
-        </div>
+      <AppearanceSettings appName="Glaze Library" />
 
-        {/* Delete Account */}
-        <div className="mt-6 pt-6 border-t border-clay-200 dark:border-earth-600">
-          <h2 className="text-base font-semibold text-red-600 dark:text-red-400 mb-2">
-            Delete Account
-          </h2>
-          <p className="text-sm text-clay-500 dark:text-clay-400 mb-4">
+      <DesignSwitch />
+
+      <Panel title="Delete account">
+        <div className="account-row__head">
+          <p className="ds-text-body account-muted">
             Permanently delete your account and all associated data. This cannot be undone.
           </p>
-          {deleteError && (
-            <p className="mb-3 text-sm text-red-600 dark:text-red-400">{deleteError}</p>
-          )}
-          {showDeleteConfirm ? (
-            <div className="flex items-center gap-3">
-              <span className="text-sm text-clay-700 dark:text-clay-300">Are you sure?</span>
-              <button
-                onClick={handleDeleteAccount}
-                disabled={isDeletingAccount}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-medium transition-colors disabled:opacity-50"
-              >
-                {isDeletingAccount ? "Deleting…" : "Yes, Delete My Account"}
-              </button>
-              <button
-                onClick={() => { setShowDeleteConfirm(false); setDeleteError(null); }}
-                className="px-4 py-2 rounded-lg border border-clay-300 dark:border-earth-600 text-clay-700 dark:text-clay-300 text-sm font-medium hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              onClick={() => setShowDeleteConfirm(true)}
-              className="px-4 py-2 rounded-lg border border-red-300 dark:border-red-700 text-red-600 dark:text-red-400 text-sm font-medium hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
-            >
-              Delete Account
-            </button>
-          )}
+          <Button
+            type="button"
+            variant="danger-quiet"
+            onClick={() => {
+              setDeleteError(null);
+              setShowDeleteConfirm(true);
+            }}
+          >
+            Delete account
+          </Button>
         </div>
+      </Panel>
+
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        tone="danger"
+        title="Delete your account?"
+        description="Your account and all associated data are permanently deleted. This cannot be undone."
+        confirmLabel="Delete account"
+        busy={isDeletingAccount}
+        busyLabel="Deleting…"
+        onConfirm={() => void handleDeleteAccount()}
+        onCancel={() => {
+          setShowDeleteConfirm(false);
+          setDeleteError(null);
+        }}
+      >
+        {deleteError ? <Notice tone="danger" title="Account not deleted">{deleteError}</Notice> : undefined}
+      </ConfirmDialog>
     </PageLayout>
   );
 }

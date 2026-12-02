@@ -49,6 +49,39 @@ describe("ResourceMembers invitations", () => {
   });
 });
 
+describe("ResourceMembers restore (undoing a removal)", () => {
+  it("brings an accepted editor back as accepted, with their original details", () => {
+    ResourceMembers.invite("piece", "piece-3", "editor-3", "editor", "owner-3");
+    ResourceMembers.accept("piece", "piece-3", "editor-3");
+    const before = ResourceMembers.get("piece", "piece-3", "editor-3");
+    ResourceMembers.remove("piece", "piece-3", "editor-3");
+
+    const restored = ResourceMembers.restore("piece", "piece-3", before);
+    assert.deepEqual(restored, before);
+    assert.equal(ResourceMembers.getRole("piece", "piece-3", "editor-3"), "editor");
+  });
+
+  it("brings a cancelled invitation back still pending", () => {
+    const invitation = ResourceMembers.invite("piece", "piece-4", "invitee-4", "editor", "owner-4");
+    ResourceMembers.remove("piece", "piece-4", "invitee-4");
+
+    assert.equal(ResourceMembers.restore("piece", "piece-4", invitation).status, "pending");
+    assert.equal(ResourceMembers.getRole("piece", "piece-4", "invitee-4"), null);
+  });
+
+  it("refuses statuses it doesn't know", () => {
+    assert.throws(() =>
+      ResourceMembers.restore("piece", "piece-5", {
+        userId: "u5",
+        role: "editor",
+        status: "owner",
+        addedBy: "o",
+        addedAt: new Date().toISOString(),
+      }),
+    );
+  });
+});
+
 describe("Pieces published entry links", () => {
   it("finds links regardless of who owns the piece", () => {
     const now = new Date().toISOString();

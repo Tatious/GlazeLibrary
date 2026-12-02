@@ -54,6 +54,9 @@ db.exec(`
     bottom_glaze_id TEXT,
     top_coats       INTEGER NOT NULL DEFAULT 2,
     bottom_coats    INTEGER NOT NULL DEFAULT 2,
+    -- Ordered layers, application order (base first): [{ glazeId, coats }].
+    -- The top_*/bottom_* columns mirror the last/first layer for older code.
+    layers_json     TEXT,
     cone            TEXT,
     clay_body       TEXT,
     notes           TEXT,

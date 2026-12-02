@@ -1,83 +1,119 @@
 /**
- * "Glaze Plan" panel on PieceDetailPage.
+ * "Glaze plan" panel on PieceDetailPage.
  *
- * A piece's glaze plan is a list of `PieceGlaze` rows (base glaze + optional
- * "over" glaze + per-row coats and zone label). This panel renders the list,
- * provides an inline add-form, and lets the user remove rows or jump to the
- * upload page pre-filled to publish that combination as a community entry.
+ * A piece's glaze plan is a list of `PieceGlaze` rows (one glaze, or up to
+ * MAX_LAYERS layered in the order they're applied, each with its coats; plus
+ * a zone label and notes). This panel
+ * lists the rows, provides an add / edit form, and lets the user remove or
+ * swap rows or jump to the upload page pre-filled to publish that result.
  *
- * Owns: form state (label, base glaze, over glaze, coats, isAdding, isSaving).
- * Does NOT own piece state — the parent owns the piece and is notified of
- * mutations via `onUpdated`.
+ * It is also the drop target for Glaze inspo (directly below it): while an
+ * item is dragged it shows a slot where the row will go, and a new row
+ * arrives with the settle motion (planSettle.ts). The same glaze can be
+ * planned more than once (different parts of the piece, or layered later).
  *
- * Extracted from PieceDetailPage in Phase 3 (~190 LOC inline block).
+ * Owns: form state. Does NOT own piece state: the parent owns the piece and
+ * is notified of mutations via `onUpdated`.
  */
 
-import { useState, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import {
+  Button,
+  Menu,
+  Panel,
+  TextAreaField,
+  TextField,
+  useToast,
+  type ChoiceOption,
+  type MenuEntry,
+} from "@tatious/ui";
 import { useGlazes } from "../../hooks/useGlazeData";
 import { updatePiece } from "../../api/piecesApi";
-import { GlazeCombobox } from "../GlazeCombobox";
-import { Textarea } from "../Input";
-import { Select } from "../Select";
-import { Checkbox } from "../Checkbox";
-import { makeCombinationId } from "../../lib/combinationId";
-import { getPrimaryImage } from "../../utils/glazeUtils";
+import { planPublish } from "../../lib/piecePublish";
 import type { PieceGlaze, PotteryPiece } from "../../types/models";
-import { ChevronRight, Close, GlazeSwatch, Pencil, Swap, Upload } from "../Icons";
+import { AddIcon, ChevronRightIcon, EditIcon, RemoveIcon, SwapIcon, UploadIcon } from "@tatious/icons";
+import { LayerNames, LayerStackEditor, LayerSwatches } from "../layers/Layers";
+import { editorLayer, type EditorLayer } from "../layers/layerModel";
+import { settlePlanRow } from "./planSettle";
+
+/** An inspo item being dragged toward the plan. */
+export interface PlanDrop {
+  label: string;
+  thumbSrc: string | null;
+  /** The pointer is over the plan. */
+  over: boolean;
+}
+
+/** A row just added from inspo, to bring into view and settle. */
+export interface PlanLanding {
+  id: number;
+  index: number;
+  label: string;
+  thumbSrc: string | null;
+  /** The drag chip's box at the drop; null when added with the button. */
+  from: DOMRect | null;
+}
 
 interface GlazesSectionProps {
   piece: PotteryPiece;
   onUpdated: (updated: PotteryPiece) => void;
   canEdit?: boolean;
-  /** Attached to the panel root so the Glaze Inspo grid (a drag source) can
-   *  hit-test whether an item was dropped onto the plan. */
-  cardRef?: Ref<HTMLDivElement>;
-  /** A drag is in progress somewhere — show a subtle "droppable" outline. */
-  dragActive?: boolean;
-  /** The dragged item is currently hovering the plan — show a strong highlight. */
-  dropActive?: boolean;
+  /** An inspo drag in progress: show the drop slot. */
+  drop?: PlanDrop | null;
+  /** A row just added from inspo. */
+  landing?: PlanLanding | null;
+  reducedMotion?: boolean;
 }
 
-const inputCls =
-  "px-3 py-2 text-sm rounded-lg border-2 border-clay-300 dark:border-earth-600 bg-white dark:bg-earth-700 text-clay-800 dark:text-clay-200 placeholder-clay-400 dark:placeholder-clay-500 focus:outline-none focus:ring-2 focus:ring-sage-500/40 focus:border-sage-400";
-
-export function GlazesSection({ piece, onUpdated, canEdit = true, cardRef, dragActive, dropActive }: GlazesSectionProps) {
+export function GlazesSection({
+  piece,
+  onUpdated,
+  canEdit = true,
+  drop = null,
+  landing = null,
+  reducedMotion = false,
+}: GlazesSectionProps) {
+  const toast = useToast();
   const { data: allGlazes } = useGlazes();
   const [isAdding, setIsAdding] = useState(false);
   const [label, setLabel] = useState("");
-  const [baseGlazeId, setBaseGlazeId] = useState("");
-  const [coats, setCoats] = useState("2");
-  const [hasOverGlaze, setHasOverGlaze] = useState(false);
-  const [overGlazeId, setOverGlazeId] = useState("");
-  const [overCoats, setOverCoats] = useState("2");
+  // Application order: the base first, the top last.
+  const [layers, setLayers] = useState<EditorLayer[]>(() => [editorLayer()]);
   const [notes, setNotes] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   // When non-null, the form edits this existing row instead of adding a new one.
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  // The latest piece, for undoing a removal after later edits.
+  const latestPiece = useRef(piece);
+  useEffect(() => {
+    latestPiece.current = piece;
+  }, [piece]);
 
-  const sortedGlazes = [...(allGlazes || [])].sort((a, b) =>
-    a.displayName.localeCompare(b.displayName),
+  const glazeById = useMemo(
+    () => new Map((allGlazes ?? []).map((glaze) => [glaze.id, glaze])),
+    [allGlazes],
+  );
+  const glazeOptions = useMemo<ChoiceOption<string>[]>(
+    () =>
+      [...(allGlazes ?? [])]
+        .sort((a, b) => a.brand.localeCompare(b.brand) || a.displayName.localeCompare(b.displayName))
+        .map((glaze) => ({
+          value: glaze.id,
+          label: glaze.displayName,
+          textValue: `${glaze.displayName} ${glaze.code ?? ""} ${glaze.series ?? ""} ${(glaze.tags ?? []).join(" ")}`,
+          description: glaze.series || undefined,
+          group: glaze.brand,
+        })),
+    [allGlazes],
   );
 
   const resetForm = () => {
     setIsAdding(false);
     setEditingIndex(null);
     setLabel("");
-    setBaseGlazeId("");
-    setCoats("2");
-    setHasOverGlaze(false);
-    setOverGlazeId("");
-    setOverCoats("2");
+    setLayers([editorLayer()]);
     setNotes("");
-  };
-
-  // Flip the in-progress base and top layers (and their coats) in the add form.
-  const handleSwapLayers = () => {
-    setBaseGlazeId(overGlazeId);
-    setOverGlazeId(baseGlazeId);
-    setCoats(overCoats);
-    setOverCoats(coats);
   };
 
   // Populate the form from an existing row and switch it into edit mode.
@@ -86,27 +122,20 @@ export function GlazesSection({ piece, onUpdated, canEdit = true, cardRef, dragA
     setEditingIndex(idx);
     setIsAdding(false);
     setLabel(row.label || "");
-    setBaseGlazeId(row.glazeId);
-    setCoats(String(row.coats || 2));
-    setHasOverGlaze(!!row.overGlazeId);
-    setOverGlazeId(row.overGlazeId || "");
-    setOverCoats(String(row.overCoats || 2));
+    setLayers(row.layers.length ? row.layers.map((layer) => editorLayer(layer.glazeId, layer.coats)) : [editorLayer()]);
     setNotes(row.notes || "");
   };
 
+  // Every layer needs its glaze; an empty extra layer blocks saving.
+  const formComplete = layers.length > 0 && layers.every((layer) => layer.glazeId);
+
   // Append a new row, or replace the row being edited when editingIndex is set.
   const handleSubmit = async () => {
-    if (!baseGlazeId) return;
+    if (!formComplete || isSaving) return;
     setIsSaving(true);
     const entry: PieceGlaze = {
       ...(label.trim() && { label: label.trim() }),
-      glazeId: baseGlazeId,
-      coats: parseInt(coats),
-      ...(hasOverGlaze &&
-        overGlazeId && {
-          overGlazeId,
-          overCoats: parseInt(overCoats),
-        }),
+      layers: layers.map((layer) => ({ glazeId: layer.glazeId, coats: layer.coats })),
       ...(notes.trim() && { notes: notes.trim() }),
     };
     try {
@@ -119,33 +148,47 @@ export function GlazesSection({ piece, onUpdated, canEdit = true, cardRef, dragA
       resetForm();
     } catch (err) {
       console.error("Failed to save glaze:", err);
+      toast({ message: "Glaze plan not saved", tone: "danger", action: { label: "Try again", onAction: () => void handleSubmit() } });
     }
     setIsSaving(false);
   };
 
   const handleRemove = async (idx: number) => {
+    const removed = piece.glazes[idx];
     try {
       const updated = await updatePiece(piece.id, {
         glazes: piece.glazes.filter((_, i) => i !== idx),
       });
       onUpdated(updated);
+      toast({
+        message: "Removed from the glaze plan",
+        action: {
+          label: "Undo",
+          onAction: () => {
+            const current = latestPiece.current;
+            const restored = [...current.glazes];
+            restored.splice(Math.min(idx, restored.length), 0, removed);
+            updatePiece(current.id, { glazes: restored })
+              .then(onUpdated)
+              .catch((err) => {
+                console.error("Failed to restore glaze:", err);
+                toast({ message: "Glaze not restored. Check your connection.", tone: "danger" });
+              });
+          },
+        },
+      });
     } catch (err) {
       console.error("Failed to remove glaze:", err);
+      toast({ message: "Glaze not removed", tone: "danger", action: { label: "Try again", onAction: () => void handleRemove(idx) } });
     }
   };
 
-  // Flip an existing combo row's base and top layers (and their coats), then
-  // persist. Single-glaze rows have nothing to swap and are left untouched.
+  // Reverse an existing layered row's order of application (with each
+  // layer's coats), then persist. Single-glaze rows have nothing to swap.
   const handleSwap = async (idx: number) => {
     const row = piece.glazes[idx];
-    if (!row.overGlazeId) return;
-    const swapped: PieceGlaze = {
-      ...row,
-      glazeId: row.overGlazeId,
-      coats: row.overCoats,
-      overGlazeId: row.glazeId,
-      overCoats: row.coats,
-    };
+    if (row.layers.length < 2) return;
+    const swapped: PieceGlaze = { ...row, layers: [...row.layers].reverse() };
     try {
       const updated = await updatePiece(piece.id, {
         glazes: piece.glazes.map((g, i) => (i === idx ? swapped : g)),
@@ -153,365 +196,185 @@ export function GlazesSection({ piece, onUpdated, canEdit = true, cardRef, dragA
       onUpdated(updated);
     } catch (err) {
       console.error("Failed to swap glaze layers:", err);
+      toast({ message: "Layers not swapped", tone: "danger", action: { label: "Try again", onAction: () => void handleSwap(idx) } });
     }
   };
 
-  // The add / edit form. Rendered in-place inside a row when that row is being
-  // edited, or at the bottom of the list when adding a new entry.
+  const nameOf = (glazeId: string) => glazeById.get(glazeId)?.displayName ?? glazeId;
+
+  // The add / edit form. Rendered in place of a row while editing it, or at
+  // the foot of the list when adding a new entry.
   const renderForm = () => (
-    <div className="space-y-3">
-      {/* Zone label */}
-      <input
-        type="text"
+    <form
+      className="ds-inset pieces-plan-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleSubmit();
+      }}
+    >
+      <TextField
+        label="Zone"
+        hint="Optional, e.g. inside or rim"
         value={label}
         onChange={(e) => setLabel(e.target.value)}
-        placeholder="Zone — e.g. inside, rim (optional)"
-        className={`w-full ${inputCls}`}
       />
 
-      {/* Base glaze + coats */}
-      <div className="flex gap-2">
-        <div className="flex-1 min-w-0">
-          <GlazeCombobox
-            glazes={sortedGlazes}
-            value={baseGlazeId || null}
-            onChange={(next) =>
-              setBaseGlazeId(typeof next === "string" ? next : "")
-            }
-            fullWidth
-            clearable
-            ariaLabel="Base glaze"
-            placeholder="Select glaze…"
-          />
-        </div>
-        <Select
-          value={coats}
-          onChange={(e) => setCoats(e.target.value)}
-          title="Coats"
-          aria-label="Coats"
-          className="w-20 text-center"
-        >
-          {[1, 2, 3, 4, 5].map((n) => (
-            <option key={n} value={n}>
-              {n}×
-            </option>
-          ))}
-        </Select>
-      </div>
-
-      {/* Layer toggle */}
-      <Checkbox
-        checked={hasOverGlaze}
-        onChange={(e) => setHasOverGlaze(e.target.checked)}
-        label="Layer a second glaze on top"
+      <LayerStackEditor
+        layers={layers}
+        onChange={setLayers}
+        options={glazeOptions}
+        min={1}
+        nameOf={nameOf}
+        idPrefix="plan-layer"
       />
 
-      {/* Over glaze + coats */}
-      {hasOverGlaze && (
-        <>
-          {/* Swap base ↔ top */}
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={handleSwapLayers}
-              disabled={!baseGlazeId && !overGlazeId}
-              title="Swap base and top glaze"
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-clay-500 dark:text-clay-400 hover:text-terracotta-600 dark:hover:text-terracotta-400 hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <Swap className="w-4 h-4" />
-              Swap layers
-            </button>
-          </div>
-
-          <div className="flex gap-2">
-            <div className="flex-1 min-w-0">
-              <GlazeCombobox
-                glazes={sortedGlazes}
-                value={overGlazeId || null}
-                onChange={(next) =>
-                  setOverGlazeId(typeof next === "string" ? next : "")
-                }
-                fullWidth
-                clearable
-                ariaLabel="Over glaze"
-                placeholder="Over glaze…"
-              />
-            </div>
-            <Select
-              value={overCoats}
-              onChange={(e) => setOverCoats(e.target.value)}
-              title="Coats"
-              aria-label="Over coats"
-              className="w-20 text-center"
-            >
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  {n}×
-                </option>
-              ))}
-            </Select>
-          </div>
-        </>
-      )}
-
-      <Textarea
+      <TextAreaField
+        label="Glaze plan notes"
+        hint="Optional: application details, ideas"
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
-        placeholder="Notes — application details, ideas… (optional)"
-        aria-label="Glaze plan notes"
         rows={2}
-        inputSize="sm"
       />
 
-      {/* Actions */}
-      <div className="flex gap-2">
-        <button
-          onClick={handleSubmit}
-          disabled={!baseGlazeId || isSaving}
-          className="flex-1 py-2 rounded-lg bg-sage-600 hover:bg-sage-700 text-white text-sm font-medium transition-colors disabled:opacity-50"
-        >
-          {isSaving
-            ? editingIndex !== null
-              ? "Saving..."
-              : "Adding..."
-            : editingIndex !== null
-              ? "Save changes"
-              : "Add to plan"}
-        </button>
-        <button
-          onClick={resetForm}
-          className="px-4 py-2 rounded-lg border border-clay-300 dark:border-earth-600 text-clay-600 dark:text-clay-400 text-sm hover:bg-clay-50 dark:hover:bg-earth-700 transition-colors"
-        >
+      <div className="pieces-actions">
+        <Button type="submit" size="sm" disabled={!formComplete} loading={isSaving} loadingLabel={editingIndex !== null ? "Saving…" : "Adding…"}>
+          {editingIndex !== null ? "Save changes" : "Add to plan"}
+        </Button>
+        <Button type="button" size="sm" variant="dismiss" disabled={isSaving} onClick={resetForm}>
           Cancel
-        </button>
+        </Button>
       </div>
-    </div>
+    </form>
   );
 
+  const showAdd = canEdit && !isAdding && editingIndex === null;
+
+  // A row added from inspo lands once it is rendered (the add is optimistic).
+  const listRef = useRef<HTMLUListElement>(null);
+  const settled = useRef<number | null>(null);
+  const rowCount = piece.glazes.length;
+  useLayoutEffect(() => {
+    if (!landing || settled.current === landing.id) return;
+    const row = listRef.current?.children[landing.index];
+    if (!(row instanceof HTMLElement)) return;
+    settled.current = landing.id;
+    return settlePlanRow(row, { ...landing, reducedMotion });
+  }, [landing, rowCount, reducedMotion]);
+
   return (
-    <div
-      ref={cardRef}
-      className={`bg-white dark:bg-earth-800 rounded-xl p-6 shadow-sm border-2 transition-colors ${
-        dropActive
-          ? "border-terracotta-400 dark:border-terracotta-500 ring-2 ring-terracotta-300/70 dark:ring-terracotta-500/40"
-          : dragActive
-            ? "border-dashed border-terracotta-300 dark:border-terracotta-600"
-            : "border-clay-200 dark:border-earth-600"
-      }`}
-    >
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-semibold text-clay-800 dark:text-clay-200">
-          Glaze Plan
-        </h2>
-        {canEdit && !isAdding && editingIndex === null && (
-          <button
-            onClick={() => setIsAdding(true)}
-            className="text-sm text-terracotta-600 dark:text-terracotta-400 hover:underline font-medium"
-          >
-            + Add
-          </button>
+    <div className="pieces-plan-drop" data-inspo-drop={canEdit ? "" : undefined}>
+      <Panel
+        title="Glaze plan"
+        actions={
+          showAdd ? (
+            <Button size="sm" variant="secondary" onClick={() => setIsAdding(true)}>
+              <AddIcon />
+              Add
+            </Button>
+          ) : undefined
+        }
+      >
+        {piece.glazes.length === 0 && !isAdding && !drop && (
+          <p className="pieces-muted">
+            {canEdit
+              ? "No glaze plan yet. Add a glaze or combination, or add one from your inspo."
+              : "No glaze plan has been added."}
+          </p>
         )}
-      </div>
 
-      {/* Existing entries */}
-      {piece.glazes.length === 0 && !isAdding && (
-        <p className="text-sm text-clay-500 dark:text-clay-400">
-          {canEdit
-            ? "No glaze plan yet. Add a glaze or combination to start planning."
-            : "No glaze plan has been added."}
-        </p>
-      )}
+        {piece.glazes.length > 0 && (
+          <ul ref={listRef} className="pieces-plan" aria-label="Planned glazes">
+            {piece.glazes.map((g, i) => {
+              if (editingIndex === i) {
+                return (
+                  <li key={i} className="pieces-plan__row pieces-plan__row--editing">
+                    {renderForm()}
+                  </li>
+                );
+              }
+              const isCombo = g.layers.length > 1;
+              const rowName = g.layers.map((layer) => nameOf(layer.glazeId)).reverse().join(" over ");
+              const { shareHref, publishedHref } = planPublish(piece, g);
 
-      {piece.glazes.length > 0 && (
-        <ul className="divide-y divide-clay-100 dark:divide-earth-700 mb-4">
-          {piece.glazes.map((g, i) => {
-            // The row being edited morphs into the form in-place.
-            if (editingIndex === i) {
+              const menuItems: MenuEntry[] = [
+                { id: "edit", label: "Edit", icon: <EditIcon />, onSelect: () => startEdit(i) },
+                ...(isCombo
+                  ? [{
+                      id: "swap",
+                      label: g.layers.length === 2 ? "Swap base and top" : "Reverse layer order",
+                      icon: <SwapIcon />,
+                      onSelect: () => void handleSwap(i),
+                    }]
+                  : []),
+                { id: "sep", separator: true as const },
+                { id: "remove", label: "Remove from plan", icon: <RemoveIcon />, tone: "danger" as const, onSelect: () => void handleRemove(i) },
+              ];
+
               return (
-                <li key={i} className="py-2.5">
-                  {renderForm()}
-                </li>
-              );
-            }
-            const base = allGlazes?.find((gl) => gl.id === g.glazeId);
-            const over = g.overGlazeId
-              ? allGlazes?.find((gl) => gl.id === g.overGlazeId)
-              : null;
-            const isCombo = !!g.overGlazeId;
-            const rowComboId = isCombo
-              ? makeCombinationId(g.overGlazeId!, g.glazeId)
-              : g.glazeId;
-            // Last match wins so the icon always points at the newest result
-            // when a plan row has been published more than once.
-            const publishedEntry = [...(piece.publishedEntries || [])]
-              .reverse()
-              .find((p) => p.comboId === rowComboId);
-            const publishedHref = publishedEntry
-              ? isCombo
-                ? `/combination/${publishedEntry.comboId}?entry=${publishedEntry.entryId}`
-                : `/glaze/${g.glazeId}?entry=${publishedEntry.entryId}`
-              : null;
-            const baseThumb = base ? getPrimaryImage(base) : null;
-            const overThumb = over ? getPrimaryImage(over) : null;
-            return (
-              <li key={i} className="py-2.5">
-                <div className="flex items-center gap-3">
-                  {/* Base glaze thumbnail (combos get a small over-glaze badge) */}
-                  <div className="relative w-11 h-11 shrink-0">
-                    <div className="w-11 h-11 rounded-lg overflow-hidden border border-clay-200 dark:border-earth-600 bg-clay-100 dark:bg-earth-700">
-                      {baseThumb ? (
-                        <img
-                          src={baseThumb}
-                          alt=""
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center bg-sage-50 dark:bg-sage-900/20">
-                          <GlazeSwatch
-                            className="w-5 h-5 text-sage-400"
-                            strokeWidth={1.5}
-                          />
-                        </div>
-                      )}
-                    </div>
-                    {isCombo && (
-                      <div className="absolute -bottom-1 -right-1 w-6 h-6 rounded-md overflow-hidden border-2 border-white dark:border-earth-800 bg-clay-100 dark:bg-earth-700">
-                        {overThumb ? (
-                          <img
-                            src={overThumb}
-                            alt=""
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-sage-50 dark:bg-sage-900/20">
-                            <GlazeSwatch
-                              className="w-3 h-3 text-sage-400"
-                              strokeWidth={1.5}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
+                <li key={i} className="pieces-plan__row">
+                  <LayerSwatches glazeIds={g.layers.map((layer) => layer.glazeId)} className="pieces-plan__thumbs" />
+
+                  <div className="pieces-plan__text">
+                    {g.label && <span className="pieces-plan__zone">{g.label}</span>}
+                    <p className="pieces-plan__names">
+                      <LayerNames
+                        linkGlazes
+                        layers={g.layers.map((layer) => ({
+                          glazeId: layer.glazeId,
+                          name: nameOf(layer.glazeId),
+                          coats: layer.coats,
+                        }))}
+                      />
+                    </p>
+                    {g.notes && <p className="pieces-plan__notes">{g.notes}</p>}
                   </div>
 
-                  {/* Zone label + glaze names */}
-                  <div className="flex-1 min-w-0">
-                    {g.label && (
-                      <span className="block text-xs font-semibold uppercase tracking-wide text-clay-500 dark:text-earth-400 mb-0.5">
-                        {g.label}
-                      </span>
-                    )}
-                    <div className="flex flex-wrap items-baseline gap-1.5">
-                      <Link
-                        to={`/glaze/${g.glazeId}`}
-                        className="text-sm font-medium text-clay-800 dark:text-clay-200 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors"
-                      >
-                        {base?.displayName || g.glazeId}
-                      </Link>
-                      {g.coats && g.coats > 1 && (
-                        <span className="text-xs text-clay-400 dark:text-earth-500">
-                          {g.coats}×
-                        </span>
-                      )}
-                      {over && (
-                        <>
-                          <span className="text-xs text-clay-400 dark:text-earth-500 italic">
-                            over
-                          </span>
-                          <Link
-                            to={`/glaze/${g.overGlazeId}`}
-                            className="text-sm font-medium text-clay-800 dark:text-clay-200 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors"
-                          >
-                            {over.displayName}
-                          </Link>
-                          {g.overCoats && g.overCoats > 1 && (
-                            <span className="text-xs text-clay-400 dark:text-earth-500">
-                              {g.overCoats}×
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    {g.notes && (
-                      <p className="mt-1 text-xs leading-relaxed text-clay-500 dark:text-clay-400 whitespace-pre-wrap break-words">
-                        {g.notes}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Actions */}
-                  <div className="flex items-center gap-0.5 shrink-0">
+                  <div className="pieces-plan__actions">
                     {publishedHref ? (
                       <Link
                         to={publishedHref}
-                        className="p-1.5 text-clay-400 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors"
+                        className="ds-icon-button ds-icon-button--ghost ds-icon-button--sm"
+                        aria-label="View published result"
                         title="View published result"
                       >
-                        <ChevronRight />
+                        <ChevronRightIcon />
                       </Link>
                     ) : canEdit ? (
                       <Link
-                        to={(() => {
-                          const params = new URLSearchParams();
-                          if (g.overGlazeId) {
-                            params.set("top", g.overGlazeId);
-                            params.set("bottom", g.glazeId);
-                          } else {
-                            params.set("top", g.glazeId);
-                            params.set("single", "1");
-                          }
-                          params.set("piece", piece.id);
-                          return `/upload?${params.toString()}`;
-                        })()}
-                        className="p-1.5 text-clay-400 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors"
+                        to={shareHref}
+                        className="ds-icon-button ds-icon-button--ghost ds-icon-button--sm"
+                        aria-label="Publish result"
                         title="Publish result"
                       >
-                        <Upload />
+                        <UploadIcon />
                       </Link>
                     ) : null}
                     {canEdit && (
-                      <button
-                        onClick={() => startEdit(i)}
-                        className="p-1.5 text-clay-400 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors"
-                        title="Edit"
-                        aria-label="Edit glaze"
-                      >
-                        <Pencil />
-                      </button>
-                    )}
-                    {canEdit && isCombo && (
-                      <button
-                        onClick={() => handleSwap(i)}
-                        className="p-1.5 text-clay-400 hover:text-terracotta-600 dark:hover:text-terracotta-400 transition-colors"
-                        title="Swap base and top glaze"
-                        aria-label="Swap base and top glaze"
-                      >
-                        <Swap />
-                      </button>
-                    )}
-                    {canEdit && (
-                      <button
-                        onClick={() => handleRemove(i)}
-                        className="p-1.5 text-clay-400 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-                        title="Remove"
-                      >
-                        <Close />
-                      </button>
+                      <Menu
+                        label={`Plan actions for ${rowName}`}
+                        size="sm"
+                        items={menuItems}
+                      />
                     )}
                   </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
-      {/* Add form (editing an existing row renders in-place in the list above) */}
-      {canEdit && isAdding && (
-        <div className="pt-3 border-t border-clay-200 dark:border-earth-600">
-          {renderForm()}
-        </div>
-      )}
+        {/* Where a dragged inspo item will land: always a new row. */}
+        {canEdit && drop && (
+          <div className="pieces-plan-slot" data-over={drop.over ? "" : undefined} aria-hidden="true">
+            <span className="pieces-plan-slot__thumb">
+              {drop.over && drop.thumbSrc ? <img src={drop.thumbSrc} alt="" /> : null}
+            </span>
+            <span className="pieces-plan-slot__text">{drop.over ? drop.label : "Drop here to add"}</span>
+          </div>
+        )}
+
+        {canEdit && isAdding && renderForm()}
+      </Panel>
     </div>
   );
 }

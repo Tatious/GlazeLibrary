@@ -14,7 +14,18 @@ import type {
   PieceStage,
   UserSummary,
 } from "../types/models";
+import { requestError } from "../lib/failure";
 import { authFetch, authFetchForm, optionalAuthFetch } from "../lib/authFetch";
+import { normalizePlanRow } from "../lib/comboLayers";
+
+/**
+ * Plan rows in the current shape (`layers`), whatever the server sent: a
+ * server from before N-layer combos only sends the legacy glazeId/overGlazeId
+ * pair.
+ */
+function withPlan(piece: PotteryPiece): PotteryPiece {
+  return { ...piece, glazes: (piece.glazes ?? []).map(normalizePlanRow) };
+}
 
 interface PieceResponse {
   piece: PotteryPiece;
@@ -26,8 +37,7 @@ interface PiecesListResponse {
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed: ${res.status}`);
+    throw requestError(res.status, await res.json().catch(() => ({})));
   }
   return res.json();
 }
@@ -36,18 +46,23 @@ export async function listPieces(userId: string): Promise<PotteryPiece[]> {
   const data = await jsonFetch<PiecesListResponse>(
     `/api/pieces?userId=${encodeURIComponent(userId)}`,
   );
-  return data.pieces || [];
+  return (data.pieces || []).map(withPlan);
 }
 
 export async function getPiece(id: string): Promise<PotteryPiece> {
   const data = await optionalAuthFetch<PieceResponse & { viewerAccess: PotteryPiece["viewerAccess"] }>(
     `/api/pieces/${id}`,
   );
-  return { ...data.piece, viewerAccess: data.viewerAccess };
+  return { ...withPlan(data.piece), viewerAccess: data.viewerAccess };
 }
 
-export function listMyPieces(): Promise<MyPieces> {
-  return authFetch<MyPieces>("/api/pieces/mine");
+export async function listMyPieces(): Promise<MyPieces> {
+  const data = await authFetch<MyPieces>("/api/pieces/mine");
+  return {
+    ...data,
+    owned: data.owned.map(withPlan),
+    shared: data.shared.map((entry) => ({ ...entry, piece: withPlan(entry.piece) })),
+  };
 }
 
 export async function listPieceCollaborators(id: string): Promise<PieceCollaborator[]> {
@@ -87,15 +102,16 @@ export async function invitePieceCollaborator(
   return data.collaborator;
 }
 
-export function respondToPieceInvitation(
+export async function respondToPieceInvitation(
   id: string,
   action: "accept" | "reject",
 ): Promise<{ piece?: PotteryPiece; success?: true }> {
-  return authFetch(`/api/pieces/${id}/invitations/me`, {
+  const data = await authFetch<{ piece?: PotteryPiece; success?: true }>(`/api/pieces/${id}/invitations/me`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action }),
   });
+  return data.piece ? { ...data, piece: withPlan(data.piece) } : data;
 }
 
 export function removePieceCollaborator(id: string, userId: string): Promise<void> {
@@ -104,18 +120,32 @@ export function removePieceCollaborator(id: string, userId: string): Promise<voi
   });
 }
 
+/** Undo a removal from the last few minutes: the person comes back as they were. */
+export async function restorePieceCollaborator(
+  id: string,
+  userId: string,
+): Promise<PieceCollaborator> {
+  const data = await authFetch<{ collaborator: PieceCollaborator }>(
+    `/api/pieces/${id}/collaborators/${encodeURIComponent(userId)}/restore`,
+    { method: "POST" },
+  );
+  return data.collaborator;
+}
+
 export async function createPiece(input: {
   name: string;
   clayBody?: string | null;
   notes?: string | null;
   weight?: string | null;
+  /** A piece logged later on starts at that stage; earlier ones count as done. */
+  currentStage?: PieceStage;
 }): Promise<PotteryPiece> {
   const data = await authFetch<PieceResponse>("/api/pieces", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
-  return data.piece;
+  return withPlan(data.piece);
 }
 
 export async function updatePiece(
@@ -127,7 +157,7 @@ export async function updatePiece(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(updates),
   });
-  return data.piece;
+  return withPlan(data.piece);
 }
 
 export async function deletePiece(id: string): Promise<void> {
@@ -152,10 +182,11 @@ export async function uploadStagePhoto(
   if (input.stageNotes !== undefined) {
     form.append("stageNotes", input.stageNotes);
   }
-  return authFetchForm<{ piece: PotteryPiece; imageUrl: string }>(
+  const data = await authFetchForm<{ piece: PotteryPiece; imageUrl: string }>(
     `/api/pieces/${pieceId}/photo`,
     form,
   );
+  return { ...data, piece: withPlan(data.piece) };
 }
 
 export async function deleteStagePhoto(
@@ -170,5 +201,5 @@ export async function deleteStagePhoto(
     `/api/pieces/${pieceId}/photo?${qs}`,
     { method: "DELETE" },
   );
-  return data.piece;
+  return withPlan(data.piece);
 }

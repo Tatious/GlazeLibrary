@@ -1,18 +1,16 @@
 /**
- * `<PickerPanelBody>` — the standard panel-body chrome for simple
- * `<PickerSurface>` dialogs/sheets (currently `<Modal>`).
+ * `<PickerPanelBody>` — the standard three-row layout (header / scrollable
+ * body / footer) for simple `<PickerSurface>` dialogs and sheets.
  *
- * Provides the three-row layout (header / scrollable body / footer) with
- * consistent sizing so the panel behaves the same regardless of content.
- * The wrapper is `h-full` (not `max-h-full`) so the panel fills its
- * container — that's what gives the bottom sheet a stable measured height
- * and gives the scroll region a real overflow area.
+ * The wrapper fills its surface (`height: 100%`) so a stable-height sheet
+ * gets a real overflow area for the body. For ordinary dialogs prefer the
+ * design system's `DialogHeader` / `DialogBody` / `DialogFooter` (see
+ * `<Modal>`).
  *
  * `<Combobox>` intentionally does NOT use this: its panel body has
  * listbox semantics (`role="listbox"` on the scroll container, sticky
  * group headers, a search-in-header row, a multi-select footer) that
- * don't map cleanly onto these generic slots. Keeping them separate is
- * deliberate — don't force them together.
+ * don't map cleanly onto these generic slots.
  */
 
 import type { ReactNode } from "react";
@@ -35,12 +33,10 @@ export function PickerPanelBody({
   bodyPadding = "px-6 py-4",
 }: PickerPanelBodyProps) {
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div className="gl-picker-body">
       {header && <div className="flex-shrink-0">{header}</div>}
-      <div className={`flex-1 min-h-0 overflow-y-auto ${bodyPadding}`}>
-        {children}
-      </div>
-      {footer && <div className="flex-shrink-0">{footer}</div>}
+      <div className={`gl-picker-body__scroll ${bodyPadding}`}>{children}</div>
+      {footer && <div className="gl-picker-body__footer">{footer}</div>}
     </div>
   );
 }

@@ -1,0 +1,214 @@
+/* ---------- N-layer combinations (components/layers/Layers.tsx) ----------
+ * Names read top first and wrap between layers; swatches stack the layers'
+ * glaze tiles; the editor lists layers in the order they're applied. */
+
+/* "A 2× over B 2× over C 1×": each layer keeps its name and coats together
+ * and "over" leads the next layer, so a wrap breaks between layers. */
+.gl-layers { overflow-wrap: anywhere; }
+/* A layer wraps as a unit; only a name wider than the line breaks inside. */
+.gl-layers__layer { display: inline-block; max-width: 100%; }
+.gl-layers__over {
+  color: var(--ds-ink-muted);
+  font-weight: var(--ds-weight-regular, 400);
+}
+.gl-layers__coats {
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  font-weight: var(--ds-weight-regular, 400);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- Swatches ----------
+ * --n tiles in a square box. A (cascade): each later layer steps down-right
+ * over the one before, the top in front. B (strata): one tile cut into bands,
+ * the top band on top. C (row): small tiles in a row, top first, as read. */
+.gl-layer-key {
+  --gl-key-box: 3rem;
+  --gl-key-tile: 2rem;
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--gl-key-box);
+  height: var(--gl-key-box);
+  pointer-events: none;
+}
+
+.gl-layer-key__tile {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  width: var(--gl-key-tile);
+  height: var(--gl-key-tile);
+  color: var(--ds-ink-faint);
+  background: var(--ds-stage);
+  border: var(--ds-stroke) solid var(--ds-surface-raised);
+  border-radius: var(--ds-radius-sm);
+  box-shadow: 0 0 0 1px var(--ds-outline);
+}
+.gl-layer-key__tile > img { width: 100%; height: 100%; object-fit: cover; }
+
+/* A: the step shrinks as layers are added so the stack keeps its box. */
+.gl-layer-key[data-variant="A"] .gl-layer-key__tile {
+  --gl-key-step: calc((var(--gl-key-box) - var(--gl-key-tile)) / max(var(--n) - 1, 1));
+  left: calc(var(--i) * var(--gl-key-step));
+  top: calc(var(--i) * var(--gl-key-step));
+}
+.gl-layer-key[data-variant="A"][data-count="1"] .gl-layer-key__tile { top: auto; bottom: 0; }
+
+/* B: bands of equal height in one tile, the top layer's band on top. */
+.gl-layer-key[data-variant="B"] {
+  display: flex;
+  flex-direction: column-reverse;
+  overflow: hidden;
+  border: var(--ds-stroke) solid var(--ds-surface-raised);
+  border-radius: var(--ds-radius-sm);
+  box-shadow: 0 0 0 1px var(--ds-outline);
+}
+.gl-layer-key[data-variant="B"] .gl-layer-key__tile {
+  position: static;
+  width: 100%;
+  height: auto;
+  flex: 1 1 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.gl-layer-key[data-variant="B"] .gl-layer-key__tile + .gl-layer-key__tile {
+  border-bottom: var(--ds-stroke-hair) solid var(--ds-surface-raised);
+}
+
+/* C: a row of small tiles, top first; the box widens with the count. */
+.gl-layer-key[data-variant="C"] {
+  --gl-key-tile: 1.375rem;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  width: auto;
+  height: auto;
+}
+.gl-layer-key[data-variant="C"] .gl-layer-key__tile { position: static; }
+
+/* One glaze in a list row fills the tile. */
+.gl-layer-key--row[data-count="1"] .gl-layer-key__tile { --gl-key-tile: var(--gl-key-box); inset: 0; }
+
+/* On a combination ticket's photo, bottom-left. */
+.gl-layer-key--card {
+  --gl-key-box: 3.125rem;
+  --gl-key-tile: 2.25rem;
+  position: absolute;
+  left: var(--ds-space-2);
+  bottom: var(--ds-space-2);
+}
+.gl-layer-key--card[data-count="3"],
+.gl-layer-key--card[data-count="4"] { --gl-key-tile: 2rem; }
+.gl-layer-key--card[data-variant="C"] { --gl-key-tile: 1.5rem; }
+
+@media (max-width: 44.9375em) {
+  .gl-layer-key--card { --gl-key-box: 2.25rem; --gl-key-tile: 1.625rem; left: var(--ds-space-1); bottom: var(--ds-space-1); }
+  .gl-layer-key--card[data-count="3"],
+  .gl-layer-key--card[data-count="4"] { --gl-key-tile: 1.375rem; }
+  .gl-layer-key--card[data-variant="C"] { --gl-key-tile: 1.125rem; }
+}
+
+/* ---------- Editor ---------- */
+.gl-layer-editor { display: grid; gap: var(--ds-space-3); }
+
+.gl-layer-editor__list {
+  display: grid;
+  gap: var(--ds-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gl-layer-editor__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--ds-space-2);
+}
+.gl-layer-editor[data-variant="B"] .gl-layer-editor__row,
+.gl-layer-editor[data-variant="C"] .gl-layer-editor__row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.gl-layer-editor__row--single,
+.gl-layer-editor[data-variant] .gl-layer-editor__row--single { grid-template-columns: minmax(0, 1fr); }
+
+/* The step number sits on the field's centre line. */
+.gl-layer-editor__step {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-top: calc((var(--ds-control-field, 3.5rem) - 1.75rem) / 2);
+  color: var(--ds-ink);
+  background: var(--ds-field);
+  border: var(--ds-stroke-hair) solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-full);
+  font-size: var(--ds-type-caption);
+  line-height: 1;
+  font-weight: var(--ds-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-layer-editor__fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6.5rem;
+  align-items: start;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.gl-layer-editor__tools,
+.gl-layer-editor__menu {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--ds-control-field, 3.5rem);
+}
+
+.gl-layer-editor__add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2) var(--ds-space-3);
+}
+
+.gl-layer-editor__count,
+.gl-layer-editor__reads {
+  margin: 0;
+  color: var(--ds-ink-muted);
+  font-size: var(--ds-type-caption);
+  line-height: var(--ds-type-caption-line);
+}
+.gl-layer-editor__reads .gl-layers__glaze { color: var(--ds-ink); font-weight: var(--ds-weight-semibold); }
+
+/* Narrow editors (phones, the piece page's side column): the glaze takes the
+ * row; coats and the tools share the next line. */
+.gl-layer-editor { container: gl-layer-editor / inline-size; }
+
+@container gl-layer-editor (max-width: 34rem) {
+  .gl-layer-editor__row,
+  .gl-layer-editor[data-variant] .gl-layer-editor__row {
+    grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr);
+    grid-template-areas: "glaze glaze" "coats tools";
+    row-gap: var(--ds-space-2);
+  }
+  .gl-layer-editor[data-variant="B"] .gl-layer-editor__row,
+  .gl-layer-editor[data-variant="C"] .gl-layer-editor__row {
+    grid-template-columns: auto minmax(0, 6.5rem) minmax(0, 1fr);
+    grid-template-areas: "step glaze glaze" ". coats tools";
+  }
+  .gl-layer-editor__row--single,
+  .gl-layer-editor[data-variant] .gl-layer-editor__row--single {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 6.5rem);
+    grid-template-areas: "glaze coats";
+  }
+  .gl-layer-editor__fields { display: contents; }
+  .gl-layer-editor__fields > :first-child { grid-area: glaze; }
+  .gl-layer-editor__fields > :last-child { grid-area: coats; }
+  .gl-layer-editor__step { grid-area: step; }
+  .gl-layer-editor__tools,
+  .gl-layer-editor__menu { grid-area: tools; justify-self: end; }
+}

@@ -7,25 +7,53 @@
  *
  * Behavior contract for each kind is declared once in `CONTAINER_BEHAVIORS`
  * below: how to load the list, decide if the item is already in a container,
- * toggle membership, and (only for collections) create a new empty one.
+ * toggle membership, and create a new one seeded with the item.
  */
 
-import { useCallback, useEffect, useId, useMemo, useState, type RefObject } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { AddIcon } from "@tatious/icons";
+import {
+  Button,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogSurface,
+  EmptyState,
+  OptionRow,
+  Skeleton,
+  Status,
+  TextField,
+  useLoadingGate,
+  useSaveState,
+  useToast,
+  type StatusTone,
+} from "@tatious/ui";
 import { useAuth } from "../hooks/useAuth";
+import { RowSaveSlot } from "./RowSaveSlot";
 import {
   createCollection,
   getCollections,
   updateCollection,
 } from "../api/collectionsApi";
 import { createPiece, listPieces, getPiece } from "../api/piecesApi";
-import { STAGE_BADGE_COLORS, STAGE_LABELS } from "../lib/pieceStages";
-import { Check, Close, Plus } from "./Icons";
-import { PickerRow } from "./PickerRow";
-import { PickerSurface } from "./PickerSurface";
-import { SearchInput } from "./SearchInput";
-import { Spinner } from "./Spinner";
-import type { Collection, CollectionItem, PotteryPiece } from "../types/models";
+import { STAGE_LABELS } from "../lib/pieceStages";
+import type {
+  Collection,
+  CollectionItem,
+  PieceStage,
+  PotteryPiece,
+} from "../types/models";
+
+/** Piece stages as DS statuses (greenware → bisque → fired). */
+const STAGE_STATUS_TONE: Record<PieceStage, StatusTone> = {
+  greenware: "neutral",
+  bisqueware: "info",
+  fired: "ok",
+};
+
+export function PieceStageStatus({ stage }: { stage: PieceStage }) {
+  return <Status tone={STAGE_STATUS_TONE[stage]}>{STAGE_LABELS[stage]}</Status>;
+}
 
 // =============================================================================
 // Public props
@@ -41,10 +69,8 @@ export interface AddToContainerModalProps {
   itemId: string;
   itemName: string;
   /**
-   * Optional ref to the element that opened this surface. When provided
-   * the picker renders as an anchored dropdown under that trigger on
-   * desktop (and falls back to a bottom sheet on mobile). When omitted,
-   * the picker renders as a centered modal.
+   * Optional ref to the element that opened this surface; focus returns to
+   * it on close. The picker is a form dialog (a bottom sheet on phones).
    */
   triggerRef?: RefObject<HTMLElement | null>;
 }
@@ -114,14 +140,7 @@ const collectionBehavior: ContainerBehavior<Collection> = {
   renderRow: (c) => ({
     id: c.id,
     name: c.name,
-    meta: (
-      // Pill — same shape as the stage badges on piece rows so the leading
-      // metadata column reads as a consistent visual column whether you're
-      // adding to a collection or a piece.
-      <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-clay-100 dark:bg-earth-700 text-clay-600 dark:text-clay-300">
-        {c.likes.length} item{c.likes.length !== 1 ? "s" : ""}
-      </span>
-    ),
+    meta: `${c.likes.length} item${c.likes.length !== 1 ? "s" : ""}`,
   }),
 };
 
@@ -183,13 +202,7 @@ const pieceBehavior: ContainerBehavior<PotteryPiece> = {
   renderRow: (p) => ({
     id: p.id,
     name: p.name,
-    meta: (
-      <span
-        className={`text-xs px-2 py-0.5 rounded-full font-medium ${STAGE_BADGE_COLORS[p.currentStage]}`}
-      >
-        {STAGE_LABELS[p.currentStage]}
-      </span>
-    ),
+    meta: <PieceStageStatus stage={p.currentStage} />,
   }),
 };
 
@@ -213,20 +226,36 @@ export function AddToContainerModal({
 }: AddToContainerModalProps) {
   const behavior = BEHAVIORS[kind] as ContainerBehavior<Collection | PotteryPiece>;
   const { user } = useAuth();
+  const toast = useToast();
   const reactId = useId();
   const [containers, setContainers] = useState<Array<Collection | PotteryPiece>>([]);
-  const [isLoading, setIsLoading] = useState(false);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [search, setSearch] = useState("");
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [toggling, setToggling] = useState<string | null>(null);
+  // One save treatment for every Glaze row: the row's meta slot says "Saving…"
+  // after 300 ms, then "✓ Added" / "✓ Removed" for 2 s (the dialog stays open, so no toast).
+  const rowSave = useSaveState({ retries: [] });
+  const [toggling, setToggling] = useState<{ id: string; added: boolean } | null>(null);
+  // The first load of each opening shows a skeleton by the loading rule; a reload keeps the list.
+  const [loaded, setLoaded] = useState(false);
+  const loadGate = useLoadingGate(isOpen && !loaded);
+  // The list replaces the loading spinner after the dialog has placed its
+  // initial focus, which removes the focused node. Once a load finishes, move
+  // focus to the first actionable row (create, the first checkbox, or the
+  // empty state's action) so keyboard and screen-reader users land inside.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const focusAfterLoad = useRef(false);
+  const [loadCount, setLoadCount] = useState(0);
 
   const load = useCallback(async () => {
-    setIsLoading(true);
-    const list = await behavior.load(user?.uid);
-    setContainers(list);
-    setIsLoading(false);
+    try {
+      const list = await behavior.load(user?.uid);
+      setContainers(list);
+    } finally {
+      setLoaded(true);
+      setLoadCount((count) => count + 1);
+    }
   }, [behavior, user?.uid]);
 
   useEffect(() => {
@@ -234,15 +263,28 @@ export function AddToContainerModal({
     setIsCreatingNew(false);
     setNewName("");
     setSearch("");
-    setSuccessMessage(null);
+    setLoaded(false);
+    focusAfterLoad.current = true;
     load();
   }, [isOpen, load]);
 
-  const handleToggle = async (container: Collection | PotteryPiece) => {
-    if (!user || toggling) return;
+  useEffect(() => {
+    if (!isOpen || !focusAfterLoad.current || loadGate.holding) return;
+    focusAfterLoad.current = false;
+    if (isCreatingNew) return;
+    const first = bodyRef.current?.querySelector<HTMLElement>(
+      "button:not([disabled]), input:not([disabled]):not([type='search'])",
+    );
+    first?.focus();
+    // Runs once per finished load, after the list has replaced the skeleton.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadCount, loadGate.holding]);
+
+  const handleToggle = (container: Collection | PotteryPiece) => {
+    if (!user || rowSave.pending) return;
     const already = behavior.contains(container, { type: itemType, id: itemId });
-    setToggling(container.id);
-    try {
+    setToggling({ id: container.id, added: !already });
+    void rowSave.run(async () => {
       const updated = await behavior.toggle(
         container,
         { type: itemType, id: itemId, action: already ? "remove" : "add" },
@@ -251,36 +293,35 @@ export function AddToContainerModal({
       if (updated) {
         setContainers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       }
-      const name = behavior.renderRow(container).name;
-      setSuccessMessage(
-        already ? `Removed from "${name}"` : `Added to "${name}"`,
-      );
-      setTimeout(() => setSuccessMessage(null), 1500);
-    } finally {
-      setToggling(null);
-    }
+    });
   };
 
   const handleCreateAndAdd = async () => {
-    if (!newName.trim() || !behavior.create) return;
-    const created = await behavior.create(
-      newName.trim(),
-      { type: itemType, id: itemId },
-      user?.uid,
-    );
-    const createdName =
-      created && "name" in created
-        ? (created as Collection | PotteryPiece).name
-        : behavior.label.toLowerCase();
-    setSuccessMessage(`Created "${createdName}" and added!`);
-    await load();
-    setIsCreatingNew(false);
-    setNewName("");
-    setTimeout(() => setSuccessMessage(null), 1500);
+    if (!newName.trim() || !behavior.create || isCreating) return;
+    setIsCreating(true);
+    try {
+      const created = await behavior.create(
+        newName.trim(),
+        { type: itemType, id: itemId },
+        user?.uid,
+      );
+      const createdName =
+        created && "name" in created
+          ? (created as Collection | PotteryPiece).name
+          : behavior.label.toLowerCase();
+      toast({ message: `Created “${createdName}” and added`, duration: 2000 });
+      await load();
+      setIsCreatingNew(false);
+      setNewName("");
+    } finally {
+      setIsCreating(false);
+    }
   };
 
   const titleId = `add-to-container-${reactId}`;
-  const showSearch = !isLoading && !isCreatingNew && containers.length > 5;
+  const descriptionId = `${titleId}-item`;
+  const labelLower = behavior.label.toLowerCase();
+  const showSearch = !loadGate.holding && !isCreatingNew && containers.length > 5;
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return containers;
@@ -289,190 +330,155 @@ export function AddToContainerModal({
     );
   }, [containers, search, behavior]);
 
-  if (!isOpen) return null;
+  const creating = isCreatingNew && behavior.supportsCreate;
 
   return (
-    <PickerSurface
-      isOpen={isOpen}
+    <DialogSurface
+      open={isOpen}
       onClose={onClose}
-      mode={triggerRef ? "anchored" : "dialog"}
-      triggerRef={triggerRef}
-      dialogSize="md"
-      anchoredMinWidth={320}
-      anchoredMaxWidth={420}
+      tier="form"
       ariaLabelledBy={titleId}
+      ariaDescribedBy={descriptionId}
+      returnFocusRef={triggerRef}
+      busy={isCreating}
     >
-      {/* Header */}
-      <div className="px-5 py-4 border-b border-clay-200 dark:border-earth-600 flex items-start justify-between gap-3 flex-shrink-0">
-        <div className="min-w-0">
-          <h2
-            id={titleId}
-            className="text-base font-semibold text-clay-800 dark:text-clay-200"
-          >
-            Add to {behavior.label.toLowerCase()}
-          </h2>
-          <p className="text-sm text-clay-500 dark:text-clay-400 mt-0.5 truncate">
-            {itemName}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="shrink-0 p-1.5 rounded-lg hover:bg-clay-100 dark:hover:bg-earth-700 text-clay-500 dark:text-clay-400 transition-colors focus-ring"
-        >
-          <Close size="lg" />
-        </button>
-      </div>
+      <DialogHeader
+        title={creating ? `New ${labelLower}` : `Add to ${labelLower}`}
+        titleId={titleId}
+        description={itemName}
+        descriptionId={descriptionId}
+        onClose={onClose}
+      />
 
-      {/* Inline success banner */}
-      <AnimatePresence>
-        {successMessage && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            className="px-5 py-2 bg-sage-50 dark:bg-sage-900/20 border-b border-sage-200 dark:border-sage-800 flex-shrink-0"
-          >
-            <p className="text-sm text-sage-700 dark:text-sage-300 flex items-center gap-1.5">
-              <Check />
-              {successMessage}
-            </p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Search header (only when there's enough to search) */}
-      {showSearch && (
-        <div className="px-4 py-3 border-b border-clay-200 dark:border-earth-600 bg-white dark:bg-earth-800 flex-shrink-0">
-          <SearchInput
-            placeholder={`Search ${behavior.plural}…`}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label={`Search ${behavior.plural}`}
+      <DialogBody>
+        <div ref={bodyRef} className="gl-dialog-body">
+        {loadGate.holding ? (
+          <Skeleton variant="rows" count={3} label={`Loading ${behavior.plural}`} />
+        ) : creating ? (
+          <TextField
+            label={`${behavior.label} name`}
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleCreateAndAdd();
+              }
+            }}
+            autoFocus
+            autoComplete="off"
+            hint={`${itemName} is added to it straight away.`}
           />
-        </div>
-      )}
-
-      {/* Body */}
-      <div className="flex-1 overflow-y-auto scrollbar-thin py-1">
-        {isLoading ? (
-          <div className="flex justify-center py-8">
-            <Spinner size="sm" layout="inline" className="h-6 w-6" />
-          </div>
-        ) : isCreatingNew && behavior.supportsCreate ? (
-          <div className="p-5 space-y-3">
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleCreateAndAdd()}
-              autoFocus
-              placeholder={`${behavior.label} name`}
-              className="w-full px-4 py-2 rounded-lg border-2 border-clay-300 dark:border-earth-600 bg-white dark:bg-earth-700 text-clay-800 dark:text-clay-200 focus:outline-none focus:ring-2 focus:ring-terracotta-500/50 focus:border-terracotta-400"
-            />
-            <div className="flex gap-2 justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsCreatingNew(false);
-                  setNewName("");
-                }}
-                className="px-4 py-2 text-sm text-clay-600 dark:text-clay-400 hover:text-clay-800 dark:hover:text-clay-200 focus-ring rounded"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleCreateAndAdd}
-                disabled={!newName.trim()}
-                className="px-4 py-2 text-sm rounded-lg bg-terracotta-500 text-white hover:bg-terracotta-600 disabled:opacity-50 disabled:cursor-not-allowed focus-ring"
-              >
-                Create & Add
-              </button>
-            </div>
-          </div>
         ) : containers.length === 0 ? (
-          <div className="px-5 py-10 text-center space-y-3">
-            <p className="text-sm text-clay-500 dark:text-clay-400">
-              No {behavior.plural} yet.
-            </p>
-            {behavior.supportsCreate && (
-              <button
-                type="button"
-                onClick={() => setIsCreatingNew(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-terracotta-500 text-white hover:bg-terracotta-600 transition-colors focus-ring"
-              >
-                <Plus />
-                Create your first {behavior.label.toLowerCase()}
-              </button>
-            )}
-          </div>
+          <EmptyState
+            title={`No ${behavior.plural} yet`}
+            action={
+              behavior.supportsCreate ? (
+                <Button onClick={() => setIsCreatingNew(true)}>
+                  <AddIcon aria-hidden="true" />
+                  Create your first {labelLower}
+                </Button>
+              ) : undefined
+            }
+          />
         ) : (
           <>
-            {behavior.supportsCreate && (
-              <PickerRow
-                role="button"
-                onClick={() => setIsCreatingNew(true)}
-                className="text-terracotta-600 dark:text-terracotta-400"
-              >
-                <Plus size="lg" />
-                <span className="flex-1 text-sm font-medium">
-                  Create new {behavior.label.toLowerCase()}
-                </span>
-              </PickerRow>
+            {showSearch && (
+              <TextField
+                type="search"
+                label={`Search ${behavior.plural}`}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                autoComplete="off"
+              />
             )}
 
-            {filtered.length === 0 ? (
-              <p className="px-5 py-8 text-center text-sm text-clay-500 dark:text-clay-400">
-                No {behavior.plural} match “{search}”.
-              </p>
-            ) : (
-              filtered.map((container) => {
-                const row = behavior.renderRow(container);
-                const added = behavior.contains(container, {
-                  type: itemType,
-                  id: itemId,
-                });
-                const isThisToggling = toggling === container.id;
-                return (
-                  <PickerRow
-                    key={container.id}
-                    role="button"
-                    onClick={() => handleToggle(container)}
-                    isSelected={added}
-                    isDisabled={!!toggling}
-                  >
-                    {row.meta}
-                    <span className="flex-1 text-sm font-medium text-clay-800 dark:text-clay-200 truncate">
-                      {row.name}
+            <div className="ds-option-list">
+              {behavior.supportsCreate && (
+                <button
+                  type="button"
+                  className="ds-option-row gl-option-action"
+                  onClick={() => setIsCreatingNew(true)}
+                >
+                  <span className="ds-option-row__leading" aria-hidden="true">
+                    <AddIcon />
+                  </span>
+                  <span className="ds-option-row__text">
+                    <span className="ds-option-row__label">
+                      Create new {labelLower}
                     </span>
-                    {/* Trailing slot is reserved for state, not affordance.
-                        The whole row is already tappable; a trailing `+`
-                        next to the leading `+ Create new` row was making
-                        the two visually interchangeable. Only the check
-                        appears here \u2014 the absence of a check is the
-                        "not added yet" state. */}
-                    {isThisToggling ? (
-                      <Spinner
-                        size="sm"
-                        layout="inline"
-                        className="shrink-0 h-5 w-5"
+                  </span>
+                </button>
+              )}
+
+              {filtered.length === 0 ? (
+                <p className="gl-dialog-message">
+                  No {behavior.plural} match “{search}”
+                </p>
+              ) : (
+                filtered.map((container) => {
+                  const row = behavior.renderRow(container);
+                  const added = behavior.contains(container, {
+                    type: itemType,
+                    id: itemId,
+                  });
+                  // Rows stay enabled while one saves (handleToggle ignores
+                  // repeat presses), so the ticked checkbox keeps focus.
+                  return (
+                    <div key={container.id} className={["gl-option-slot", loadGate.arriveClass].filter(Boolean).join(" ")}>
+                      <OptionRow
+                        control="checkbox"
+                        label={row.name}
+                        meta={
+                          <RowSaveSlot
+                            meta={row.meta}
+                            savedLabel={toggling?.added === false ? "Removed" : "Added"}
+                            state={toggling?.id === container.id ? rowSave.state : "idle"}
+                          />
+                        }
+                        // The change applies at once; a failed save puts it back.
+                        selected={toggling?.id === container.id && rowSave.pending ? toggling.added : added}
+                        onSelectedChange={() => handleToggle(container)}
                       />
-                    ) : added ? (
-                      <Check className="w-5 h-5 text-sage-600 dark:text-sage-400 shrink-0" />
-                    ) : null}
-                  </PickerRow>
-                );
-              })
-            )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </>
         )}
-      </div>
-    </PickerSurface>
+        </div>
+      </DialogBody>
+
+      <DialogFooter>
+        {creating ? (
+          <>
+            <Button
+              variant="secondary"
+              disabled={isCreating}
+              onClick={() => {
+                setIsCreatingNew(false);
+                setNewName("");
+              }}
+            >
+              Back
+            </Button>
+            <Button
+              onClick={handleCreateAndAdd}
+              disabled={!newName.trim()}
+              loading={isCreating}
+              loadingLabel="Creating…"
+            >
+              Create &amp; add
+            </Button>
+          </>
+        ) : (
+          <Button variant="secondary" onClick={onClose}>
+            Done
+          </Button>
+        )}
+      </DialogFooter>
+    </DialogSurface>
   );
 }
-
-// =============================================================================
-// (Inline icons no longer needed — the modal uses shared `Icons.*`.)
 

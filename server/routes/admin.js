@@ -11,17 +11,42 @@ import { verifyAdmin } from "../middleware/auth.js";
 import { adminLimiter } from "../middleware/rate-limit.js";
 import { UserData } from "../lib/repositories.js";
 import { deleteImage, getPhotoOwner } from "../storage.js";
+import { redeemerIds, withEmails, withRedeemers } from "../lib/invite-codes.js";
+import { roleChangeError } from "../lib/admin-roles.js";
 
 const router = Router();
 
-// GET /invite-codes
+/** Firebase user records by uid (getUsers takes at most 100 identifiers per call). */
+async function usersById(ids) {
+  const users = new Map();
+  for (let start = 0; start < ids.length; start += 100) {
+    const { users: found } = await adminAuth.getUsers(
+      ids.slice(start, start + 100).map((uid) => ({ uid })),
+    );
+    for (const user of found) users.set(user.uid, user);
+  }
+  return users;
+}
+
+// GET /invite-codes — each used code carries who redeemed it.
 router.get("/invite-codes", verifyAdmin, async (req, res) => {
   try {
     const snap = await adminDb
       .collection("invite_codes")
       .orderBy("created_at", "desc")
       .get();
-    res.json(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    const codes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const ids = redeemerIds(codes);
+    const profiles = new Map();
+    let users = new Map();
+    if (ids.length) {
+      const docs = await adminDb.getAll(
+        ...ids.map((uid) => adminDb.collection("profiles").doc(uid)),
+      );
+      for (const doc of docs) if (doc.exists) profiles.set(doc.id, doc.data());
+      users = await usersById(ids);
+    }
+    res.json(withRedeemers(codes, { profiles, users }));
   } catch (error) {
     console.error("Fetch invite codes error:", error);
     res.status(500).json({ error: error.message });
@@ -38,7 +63,7 @@ router.get("/users", verifyAdmin, async (req, res) => {
       .collection("profiles")
       .orderBy("created_at", "desc")
       .get();
-    res.json(snap.docs.map((d) => d.data()));
+    res.json(withEmails(snap.docs.map((d) => d.data()), await usersById(snap.docs.map((d) => d.id))));
   } catch (error) {
     console.error("Fetch users error:", error);
     res.status(500).json({ error: error.message });
@@ -97,14 +122,8 @@ router.delete("/invite-codes/:id", verifyAdmin, adminLimiter, async (req, res) =
 router.post("/update-role", verifyAdmin, adminLimiter, async (req, res) => {
   try {
     const { userId, newRole } = req.body;
-    if (!userId || !newRole) {
-      return res.status(400).json({ error: "userId and newRole are required" });
-    }
-    if (newRole !== "admin" && newRole !== "user") {
-      return res
-        .status(400)
-        .json({ error: "newRole must be 'admin' or 'user'" });
-    }
+    const invalid = roleChangeError({ actorId: req.uid, userId, newRole });
+    if (invalid) return res.status(400).json({ error: invalid });
     await adminDb.collection("profiles").doc(userId).update({ role: newRole });
     res.json({ success: true, userId, newRole });
   } catch (error) {
